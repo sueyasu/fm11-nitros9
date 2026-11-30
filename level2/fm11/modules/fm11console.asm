@@ -37,6 +37,7 @@
 
 FM11_SUB_SHARED     equ       $FC80
 SUB_CHAR_OUT        equ       $12
+SUB_STRING_OUT      equ       $03
 SUB_INKEY2          equ       $2D
 SUB_WAIT_MAX        equ       $FFFF
 ANSI_ESC            equ       $1B
@@ -600,13 +601,17 @@ ASPSetColor         leax      AnsiColorMap,pcr
                     stb       V.NativeAttr,u
                     rts
 
-ApplyNativeAttr     lda       #ANSI_ESC
-                    lbsr      ScreenPutC
-                    lda       #'G
-                    lbsr      ScreenPutC
+ApplyNativeAttr     pshs      b,x
+                    leas      -3,s
+                    ldd       #$1B47
+                    std       ,s
                     lda       V.NativeAttr,u
-                    lbsr      ScreenPutC
-                    rts
+                    sta       2,s
+                    tfr       s,x
+                    ldb       #3
+                    lbsr      ScreenPutString
+                    leas      3,s
+                    puls      b,x,pc
 
 AnsiColorMap        fcb       0,2,4,6,1,3,5,7
 
@@ -644,14 +649,21 @@ AGColLowOk          cmpb      #SCR_COLS
 AGColOk             sta       V.TmpRow,u
                     stb       V.TmpCol,u
 
+                    pshs      x,b
+                    leas      -3,s
                     lda       #$12
-                    lbsr      ScreenPutC
+                    sta       ,s
                     lda       V.TmpCol,u
                     deca
-                    lbsr      ScreenPutC
+                    sta       1,s
                     lda       V.TmpRow,u
                     deca
-                    lbsr      ScreenPutC
+                    sta       2,s
+                    tfr       s,x
+                    ldb       #3
+                    lbsr      ScreenPutString
+                    leas      3,s
+                    puls      x,b
 
                     lda       V.TmpRow,u
                     sta       V.CurRow,u
@@ -717,14 +729,10 @@ EraseCells          cmpb      #0
                     sta       V.TmpCol,u
                     cmpb      V.TmpCol,u
                     bhs       ECToEOL
-ECSpaces            cmpb      #0
-                    beq       ECDone
-                    pshs      b
-                    lda       #C$SPAC
-                    lbsr      ScreenPutC
-                    puls      b
-                    decb
-                    bra       ECSpaces
+ECSpaces            pshs      x
+                    ldx       #0              repeat space, no buffer
+                    lbsr      ScreenPutString
+                    puls      x,pc
 ECToEOL             lbsr      NativeEraseEOL
 ECDone              rts
 
@@ -756,23 +764,14 @@ AEFSCurrent         lda       V.WorkRow,u
                     lbsr      AnsiGoto
                     rts
 
-NativeEraseEOL      lda       #ANSI_ESC
-                    lbsr      ScreenPutC
-                    lda       #'T
-                    lbsr      ScreenPutC
-                    rts
+NativeEraseEOL      lda       #'T
+                    lbra      ScreenPutEscape
 
-NativeEraseEOS      lda       #ANSI_ESC
-                    lbsr      ScreenPutC
-                    lda       #'Y
-                    lbsr      ScreenPutC
-                    rts
+NativeEraseEOS      lda       #'Y
+                    lbra      ScreenPutEscape
 
-NativeEraseAll      lda       #ANSI_ESC
-                    lbsr      ScreenPutC
-                    lda       #'*
-                    lbsr      ScreenPutC
-                    rts
+NativeEraseAll      lda       #'*
+                    lbra      ScreenPutEscape
 
 ********************************************************************
 * RawPutCTracked
@@ -962,8 +961,25 @@ KPFail              ldb       #0
 ********************************************************************
 * ScreenPutC
 ********************************************************************
+* A=second byte of an ESC pair. Preserve B/X/Y.
+ScreenPutEscape     pshs      b,x
+                    pshs      a
+                    lda       #ANSI_ESC
+                    pshs      a
+                    tfr       s,x
+                    ldb       #2
+                    lbsr      ScreenPutString
+                    leas      2,s
+                    puls      b,x,pc
+
+* B=count (1..124), X=source, or zero for repeated spaces.
+ScreenPutString     pshs      a,b,x,y
+                    lda       #SUB_STRING_OUT
+                    bra       SPCStart
 ScreenPutC          pshs      a,b,x,y
                     tfr       a,b
+                    lda       #SUB_CHAR_OUT
+SPCStart            pshs      a,b,x
                     ldy       V.PORT,u
 
                     ldx       #SUB_WAIT_MAX
@@ -972,7 +988,7 @@ SPCWaitReady        lda       ,y
                     leax      -1,x
                     cmpx      #0
                     bne       SPCWaitReady
-                    bra       SPCFail
+                    lbra      SPCFail
 
 SPCHalt             lda       #$80
                     sta       ,y
@@ -983,27 +999,45 @@ SPCWaitHalt         lda       ,y
                     cmpx      #0
                     bne       SPCWaitHalt
                     clr       ,y
-                    bra       SPCFail
+                    lbra      SPCFail
 
 SPCInstall          clr       >FM11_SUB_SHARED
                     clr       >FM11_SUB_SHARED+1
-                    lda       #SUB_CHAR_OUT
+                    ldd       ,s
                     sta       >FM11_SUB_SHARED+2
                     stb       >FM11_SUB_SHARED+3
-
-                    clr       ,y
+                    cmpa      #SUB_STRING_OUT
+                    bne       SPCRelease
+                    ldx       2,s
+                    pshs      y
+                    ldy       #FM11_SUB_SHARED+4
+                    cmpx      #0
+                    beq       SPCSpaces
+SPCCopy             lda       ,x+
+                    sta       ,y+
+                    decb
+                    bne       SPCCopy
+                    bra       SPCFilled
+SPCSpaces           lda       #C$SPAC
+SPCFill             sta       ,y+
+                    decb
+                    bne       SPCFill
+SPCFilled           puls      y
+SPCRelease          clr       ,y
                     ldx       #SUB_WAIT_MAX
 SPCWaitDone         lda       ,y
                     bpl       SPCDone
                     leax      -1,x
                     cmpx      #0
                     bne       SPCWaitDone
-                    bra       SPCFail
+                    lbra      SPCFail
 
-SPCDone             andcc     #^Carry
+SPCDone             leas      4,s
+                    andcc     #^Carry
                     puls      a,b,x,y,pc
 
-SPCFail             orcc      #Carry
+SPCFail             leas      4,s
+                    orcc      #Carry
                     puls      a,b,x,y,pc
 
                     emod
