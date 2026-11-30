@@ -61,6 +61,7 @@ V.AssetBlk          rmb       2       ; Cobbler asset physical 8 KiB block
 V.AssetMap          rmb       2       ; temporary process logical mapping
 V.AssetLen          rmb       2       ; bytes copied to the asset bounce block
 
+V.RunCount          rmb       1
 V.CylPos            rmb       4                   physical cylinders; $FF unknown
 
 name                fcs       /llfm11/
@@ -168,11 +169,63 @@ BadSector           orcc      #Carry
                     rts
 
 Advance             inc       V.LocalSect+2,u
-                    lbcc       AdvBuf
+                    lbne       AdvBuf
                     inc       V.LocalSect+1,u
-                    lbcc       AdvBuf
+                    lbne       AdvBuf
                     inc       V.LocalSect,u
 AdvBuf              inc       V.LocalBuf,u
+                    rts
+
+* Count is computed before issuing the command. Use the initial sector
+* register, not its value after the multiple-record command.
+* Bounded to one side-track and one DMA mapping page (L2).
+ChunkCount          lda       PD.DRV,y
+                    cmpa      #2
+                    bhs       ChunkHD
+                  IFEQ      FM11UseDMA0
+                    lda       #1
+                    rts
+                  ENDC
+                    lda       #D2SectorsPerSide+1
+                    suba      >FM11_MFDC_SECTOR
+                    bra       ChunkLimit
+ChunkHD             lda       #HD2SectorsPerSide+1
+                    suba      >FM11_FDC_SECTOR
+* Cylinder 0/head 0 may contain 128-byte boot sectors.
+                    ldx       V.LocalSect+1,u
+                    cmpx      #HD2SectorsPerSide
+                    bhs       ChunkLimit
+                    lda       #1
+ChunkLimit          cmpa      V.LocalCnt,u
+                    bls       ChunkMemory
+                    lda       V.LocalCnt,u
+ChunkMemory         pshs      a
+                    lda       V.LocalBuf,u
+                    anda      #$0F
+                    nega
+                    adda      #16
+                    tst       V.LocalBuf+1,u
+                    beq       ChunkAligned
+                    deca
+                    bne       ChunkAligned
+                    lda       #1
+ChunkAligned        cmpa      ,s
+                    blo       ChunkDone
+                    lda       ,s
+ChunkDone           leas      1,s
+                    rts
+
+* A=single-record command; B=count. Preserve count on stack at caller.
+MultiCommand        cmpb      #1
+                    bls       MultiDone
+                    ora       #$10
+MultiDone           rts
+
+AdvanceChunk        lda       V.RunCount,u
+AdvanceRun          lbsr      Advance
+                    dec       V.LocalCnt,u
+                    deca
+                    bne       AdvanceRun
                     rts
 
 ********************************************************************
@@ -341,12 +394,14 @@ ReadSectorDMA       pshs      cc
                     orcc      #IntMasks
                     ldx       V.LocalBuf,u
                     lbsr      SetupDMA0Address
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA0_COUNT_H
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE
                     sta       >FM11_DMA0_MODE
                     lda       #FM11_MFDC_READSEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_MFDC_CMD
                     puls      cc
                     lbsr      DMA0Wait
@@ -369,12 +424,14 @@ ReadSector2HD       cmpa      #4
                     orcc      #IntMasks
                     ldx       V.LocalBuf,u
                     lbsr      SetupDMA1Address
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA1_COUNT_H
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE
                     sta       >FM11_DMA1_MODE
                     lda       #FM11_FDC_READSEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_FDC_CMD
                     puls      cc
                     lbsr      DMA1Wait
@@ -389,6 +446,8 @@ ReadSector2HD       cmpa      #4
 
 ReadSectorPIO       pshs      y
                     lda       #FM11_MFDC_READSEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_MFDC_CMD
                     ldx       V.LocalBuf,u
                     ldy       #256
@@ -445,12 +504,14 @@ WriteSectorDMA      pshs      cc
                     orcc      #IntMasks
                     ldx       V.LocalBuf,u
                     lbsr      SetupDMA0Address
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA0_COUNT_H
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA0_MODE
                     lda       #FM11_MFDC_WRITESEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_MFDC_CMD
                     puls      cc
                     lbsr      DMA0Wait
@@ -473,12 +534,14 @@ WriteSector2HD      cmpa      #4
                     orcc      #IntMasks
                     ldx       V.LocalBuf,u
                     lbsr      SetupDMA1Address
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA1_COUNT_H
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
                     lda       #FM11_FDC_WRITESEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_FDC_CMD
                     puls      cc
                     lbsr      DMA1Wait
@@ -493,6 +556,8 @@ WriteSector2HD      cmpa      #4
 
 WriteSectorPIO      pshs      y
                     lda       #FM11_MFDC_WRITESEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_MFDC_CMD
                     ldx       V.LocalBuf,u
                     ldy       #256
@@ -530,10 +595,12 @@ ll_read             lda       V.PhysSect,u
 
 ReadLoop            lbsr      SetupCHS
                     lbcs       ReadExit
+                    lbsr      ChunkCount
+                    sta       V.RunCount,u
                     lbsr      ReadSector
                     lbcs       ReadExit
-                    lbsr      Advance
-                    dec       V.LocalCnt,u
+                    lbsr      AdvanceChunk
+                    tst       V.LocalCnt,u
                     lbne       ReadLoop
                     clrb
                     andcc     #^Carry
@@ -550,10 +617,12 @@ ll_write            lda       V.PhysSect,u
 
 WriteLoop           lbsr      SetupCHS
                     lbcs       WriteExit
+                    lbsr      ChunkCount
+                    sta       V.RunCount,u
                     lbsr      WriteSector
                     lbcs       WriteExit
-                    lbsr      Advance
-                    dec       V.LocalCnt,u
+                    lbsr      AdvanceChunk
+                    tst       V.LocalCnt,u
                     lbne       WriteLoop
                     clrb
                     andcc     #^Carry

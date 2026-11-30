@@ -47,6 +47,7 @@ atrv                set       ReEnt+rev
 V.LocalSect         rmb       3
 V.LocalCnt          rmb       1
 V.LocalBuf          rmb       2
+V.RunCount          rmb       1
 V.CylPos            rmb       4                   physical cylinders; $FF unknown
 
 name                fcs       /llfm11/
@@ -156,11 +157,60 @@ BadSector           orcc      #Carry
 
 * Advance local physical sector and buffer by one 256-byte sector.
 Advance             inc       V.LocalSect+2,u
-                    bcc       LL_ADVBUF
+                    bne       LL_ADVBUF
                     inc       V.LocalSect+1,u
-                    bcc       LL_ADVBUF
+                    bne       LL_ADVBUF
                     inc       V.LocalSect,u
 LL_ADVBUF           inc       V.LocalBuf,u        +$0100
+                    rts
+
+* Count is computed before issuing the command. Use the initial sector
+* register, not its value after the multiple-record command.
+* Bounded to one side-track and one DMA mapping page (L2).
+ChunkCount          lda       PD.DRV,y
+                    cmpa      #2
+                    bhs       ChunkHD
+                    lda       #D2SectorsPerSide+1
+                    suba      >FM11_MFDC_SECTOR
+                    bra       ChunkLimit
+ChunkHD             lda       #HD2SectorsPerSide+1
+                    suba      >FM11_FDC_SECTOR
+* Cylinder 0/head 0 may contain 128-byte boot sectors.
+                    ldx       V.LocalSect+1,u
+                    cmpx      #HD2SectorsPerSide
+                    bhs       ChunkLimit
+                    lda       #1
+ChunkLimit          cmpa      V.LocalCnt,u
+                    bls       ChunkMemory
+                    lda       V.LocalCnt,u
+ChunkMemory         pshs      a
+                    lda       V.LocalBuf,u
+                    nega
+                    bne       ChunkNonzero
+                    lda       #26
+ChunkNonzero
+                    tst       V.LocalBuf+1,u
+                    beq       ChunkAligned
+                    deca
+                    bne       ChunkAligned
+                    lda       #1
+ChunkAligned        cmpa      ,s
+                    blo       ChunkDone
+                    lda       ,s
+ChunkDone           leas      1,s
+                    rts
+
+* A=single-record command; B=count. Preserve count on stack at caller.
+MultiCommand        cmpb      #1
+                    bls       MultiDone
+                    ora       #$10
+MultiDone           rts
+
+AdvanceChunk        lda       V.RunCount,u
+AdvanceRun          lbsr      Advance
+                    dec       V.LocalCnt,u
+                    deca
+                    bne       AdvanceRun
                     rts
 
 ********************************************************************
@@ -174,13 +224,15 @@ ReadSector          lda       PD.DRV,y
 Read2D              ldx       V.LocalBuf,u
                     clr       >FM11_DMA0_ADDR_H
                     stx       >FM11_DMA0_ADDR_M
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA0_COUNT_H
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE
                     sta       >FM11_DMA0_MODE
 
                     lda       #FM11_MFDC_READSEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_MFDC_CMD
 
                     lbsr      WaitDMA0
@@ -188,7 +240,7 @@ Read2D              ldx       V.LocalBuf,u
                     lbsr      WaitMiniFDC
                     lbcs      ReadError
                     bita      #FM11_MFDC_ERRMASK
-                    bne       ReadError
+                    lbne      ReadError
                     clrb
                     andcc     #^Carry
                     rts
@@ -196,13 +248,15 @@ Read2D              ldx       V.LocalBuf,u
 Read2HD             ldx       V.LocalBuf,u
                     clr       >FM11_DMA1_ADDR_H
                     stx       >FM11_DMA1_ADDR_M
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA1_COUNT_H
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE
                     sta       >FM11_DMA1_MODE
 
                     lda       #FM11_FDC_READSEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_FDC_CMD
 
                     lbsr      WaitDMA1
@@ -210,12 +264,12 @@ Read2HD             ldx       V.LocalBuf,u
                     lbsr      WaitStdFDC
                     lbcs      ReadError
                     bita      #FM11_FDC_ERRMASK
-                    bne       ReadError
+                    lbne      ReadError
                     clrb
                     andcc     #^Carry
                     rts
 
-ReadError           lbsr      InvalidateCylinder
+ReadError           lbsr      AbortTransfer
                     orcc      #Carry
                     ldb       #E$Read
                     rts
@@ -230,13 +284,15 @@ WriteSector         lda       PD.DRV,y
 Write2D             ldx       V.LocalBuf,u
                     clr       >FM11_DMA0_ADDR_H
                     stx       >FM11_DMA0_ADDR_M
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA0_COUNT_H
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA0_MODE
 
                     lda       #FM11_MFDC_WRITESEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_MFDC_CMD
 
                     lbsr      WaitDMA0
@@ -252,13 +308,15 @@ Write2D             ldx       V.LocalBuf,u
 Write2HD            ldx       V.LocalBuf,u
                     clr       >FM11_DMA1_ADDR_H
                     stx       >FM11_DMA1_ADDR_M
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA1_COUNT_H
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
 
                     lda       #FM11_FDC_WRITESEC
+                    ldb       V.RunCount,u
+                    lbsr      MultiCommand
                     sta       >FM11_FDC_CMD
 
                     lbsr      WaitDMA1
@@ -339,7 +397,7 @@ W128_FDCErr         lbsr      InvalidateCylinder
                     orcc      #Carry
                     rts
 
-WriteError          lbsr      InvalidateCylinder
+WriteError          lbsr      AbortTransfer
                     orcc      #Carry
                     ldb       #E$Write
                     rts
@@ -358,10 +416,12 @@ ll_read             lda       V.PhysSect,u
 
 LL_RDLOOP           lbsr      SetupCHS
                     bcs       LL_RDEXIT
+                    lbsr      ChunkCount
+                    sta       V.RunCount,u
                     lbsr      ReadSector
                     bcs       LL_RDEXIT
-                    lbsr      Advance
-                    dec       V.LocalCnt,u
+                    lbsr      AdvanceChunk
+                    tst       V.LocalCnt,u
                     bne       LL_RDLOOP
                     clrb
                     andcc     #^Carry
@@ -378,10 +438,12 @@ ll_write            lda       V.PhysSect,u
 
 LL_WRLOOP           lbsr      SetupCHS
                     bcs       LL_WREXIT
+                    lbsr      ChunkCount
+                    sta       V.RunCount,u
                     lbsr      WriteSector
                     bcs       LL_WREXIT
-                    lbsr      Advance
-                    dec       V.LocalCnt,u
+                    lbsr      AdvanceChunk
+                    tst       V.LocalCnt,u
                     bne       LL_WRLOOP
                     clrb
                     andcc     #^Carry
@@ -748,6 +810,19 @@ InvalidateCylinder  pshs      d,x,cc
 InvDone             puls      d,x,cc,pc
 
 
+
+AbortTransfer       lbsr      InvalidateCylinder
+                    lda       PD.DRV,y
+                    cmpa      #2
+                    bhs       AbortHD
+                    clr       >FM11_DMA0_MODE
+                    lda       #$D0
+                    sta       >FM11_MFDC_CMD
+                    rts
+AbortHD             clr       >FM11_DMA1_MODE
+                    lda       #$D0
+                    sta       >FM11_FDC_CMD
+                    rts
 
 WaitDMA0            pshs      x
                     ldx       #FM11_DMA0_MODE
