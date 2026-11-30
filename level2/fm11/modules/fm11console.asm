@@ -685,84 +685,65 @@ AnsiClearHome       lda       #C$Clsall
 ********************************************************************
 * Erase helpers
 ********************************************************************
-AnsiEraseLine       lda       V.CurRow,u
-                    sta       V.LineRow,u
-                    lda       V.CurCol,u
-                    sta       V.LineCol,u
-                    cmpb      #1
-                    beq       AELStart
-                    cmpb      #2
-                    beq       AELAll
-                    lbsr      NativeEraseEOL
-                    rts
+AnsiEraseLine
+        cmpb    #1
+        beq     RectPrefix
+        cmpb    #2
+        bne     AnsiEraseToLineEnd
+        ldb     #SCR_COLS
+        bra     RectLine
+RectPrefix
+        ldb     V.CurCol,u
+RectLine
+        lda     #1
+        bra     RectCurrentRow
+AnsiEraseToLineEnd
+        lbra    NativeEraseEOL
 
-AELStart            lda       V.LineRow,u
-                    ldb       #1
-                    lbsr      AnsiGoto
-                    ldb       V.LineCol,u
-                    lbsr      EraseCells
-                    bra       AELRestore
+* B=count, clip before adding to avoid 8-bit overflow.
+AnsiEraseChars
+        lda     #SCR_COLS+1
+        suba    V.CurCol,u
+        pshs    a
+        cmpb    ,s
+        blo     RectCountOK
+        ldb     ,s
+RectCountOK
+        leas    1,s
+        addb    V.CurCol,u
+        decb
+        lda     V.CurCol,u
+RectCurrentRow
+* A/B=first/last column, both 1-based. X holds first/last row.
+        pshs    x,d
+        lda     V.CurRow,u
+        tfr     a,b
+        tfr     d,x
+        puls    d
+        lbsr    ScreenPutRect
+        puls    x,pc
 
-AELAll              lda       V.LineRow,u
-                    ldb       #1
-                    lbsr      AnsiGoto
-                    lbsr      NativeEraseEOL
-AELRestore          lda       V.LineRow,u
-                    ldb       V.LineCol,u
-                    lbsr      AnsiGoto
-                    rts
+AnsiEraseToEnd
+        lbra    NativeEraseEOS
 
-AnsiEraseChars      lda       V.CurRow,u
-                    sta       V.LineRow,u
-                    lda       V.CurCol,u
-                    sta       V.LineCol,u
-                    lbsr      EraseCells
-                    lda       V.LineRow,u
-                    ldb       V.LineCol,u
-                    lbsr      AnsiGoto
-                    rts
-
-EraseCells          cmpb      #0
-                    beq       ECDone
-                    lda       #SCR_COLS+1
-                    suba      V.CurCol,u
-                    sta       V.TmpCol,u
-                    cmpb      V.TmpCol,u
-                    bhs       ECToEOL
-ECSpaces            pshs      x
-                    ldx       #0              repeat space, no buffer
-                    lbsr      ScreenPutString
-                    puls      x,pc
-ECToEOL             lbsr      NativeEraseEOL
-ECDone              rts
-
-AnsiEraseToEnd      lbsr      NativeEraseEOS
-                    rts
-
-AnsiEraseFromStart  lda       V.CurRow,u
-                    sta       V.WorkRow,u
-                    lda       V.CurCol,u
-                    sta       V.WorkCol,u
-                    lda       #1
-AEFSrow             cmpa      V.WorkRow,u
-                    bhs       AEFSCurrent
-                    sta       V.TmpRow,u
-                    ldb       #1
-                    lbsr      AnsiGoto
-                    ldb       #2
-                    lbsr      AnsiEraseLine
-                    lda       V.TmpRow,u
-                    inca
-                    bra       AEFSrow
-AEFSCurrent         lda       V.WorkRow,u
-                    ldb       V.WorkCol,u
-                    lbsr      AnsiGoto
-                    ldb       #1
-                    lbsr      AnsiEraseLine
-                    lda       V.WorkRow,u
-                    ldb       V.WorkCol,u
-                    lbsr      AnsiGoto
-                    rts
+* Erase preceding complete rows as one rectangle, then current prefix.
+AnsiEraseFromStart
+        lda     V.CurRow,u
+        cmpa    #1
+        beq     RectPrefix
+        pshs    x
+        deca
+        tfr     a,b
+        lda     #1
+        tfr     d,x
+        lda     #1
+        ldb     #SCR_COLS
+        lbsr    ScreenPutRect
+        puls    x
+        bcs     RectReturn
+        bra     RectPrefix
+RectReturn
+        rts
 
 NativeEraseEOL      lda       #'T
                     lbra      ScreenPutEscape
@@ -973,6 +954,43 @@ ScreenPutEscape     pshs      b,x
                     puls      b,x,pc
 
 * B=count (1..124), X=source, or zero for repeated spaces.
+* A/B=first/last column, X=first/last row (all 1-based).
+* 20h CHARACTER LINE filled rectangle, attribute + Kanji erase.
+ScreenPutRect
+        pshs    d,x,y
+        leas    -11,s
+        lda     V.NativeAttr,u
+        sta     ,s
+        lda     #$20
+        sta     1,s
+        clr     2,s
+        lda     11,s
+        deca
+        sta     3,s
+        clr     4,s
+        lda     13,s
+        deca
+        sta     5,s
+        clr     6,s
+        lda     12,s
+        deca
+        sta     7,s
+        clr     8,s
+        lda     14,s
+        deca
+        sta     9,s
+        lda     #$0E
+        sta     10,s
+        tfr     s,x
+        lbsr    ScreenPutRectCommand
+        leas    11,s
+        puls    d,x,y,pc
+ScreenPutRectCommand
+        pshs    a,b,x,y
+        lda     #$20
+        ldb     #11
+        lbra    SPCStart
+
 ScreenPutString     pshs      a,b,x,y
                     lda       #SUB_STRING_OUT
                     bra       SPCStart
@@ -1006,6 +1024,8 @@ SPCInstall          clr       >FM11_SUB_SHARED
                     ldd       ,s
                     sta       >FM11_SUB_SHARED+2
                     stb       >FM11_SUB_SHARED+3
+                    cmpa      #$20
+                    beq       SPCRectPayload
                     cmpa      #SUB_STRING_OUT
                     bne       SPCRelease
                     ldx       2,s
@@ -1023,6 +1043,11 @@ SPCFill             sta       ,y+
                     decb
                     bne       SPCFill
 SPCFilled           puls      y
+                    bra       SPCRelease
+SPCRectPayload      ldx       2,s
+                    pshs      y
+                    ldy       #FM11_SUB_SHARED+3
+                    bra       SPCCopy
 SPCRelease          clr       ,y
                     ldx       #SUB_WAIT_MAX
 SPCWaitDone         lda       ,y
