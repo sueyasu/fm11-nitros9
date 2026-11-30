@@ -142,10 +142,31 @@ SB_Exit             rts
 ********************************************************************
 * SetupDMA2 - X=buffer, A=DMA direction bit (0 read, 1 write).
 ********************************************************************
+* Chunk size in A; never cross a 64 KiB address boundary.
+* Limit to 16 records to keep the existing bounded result wait practical.
+* V.LLMem layout is unchanged; the count is recomputed after success.
+ChunkCount          lda       V.LocalBuf,u
+                    nega
+                    bne       CC_Nonzero
+                    lda       #16
+CC_Nonzero
+                    cmpa      #16
+                    bls       CC_Limit
+                    lda       #16
+CC_Limit            tst       V.LocalBuf+1,u
+                    beq       CC_Aligned
+                    deca
+                    bne       CC_Aligned
+                    lda       #1
+CC_Aligned          cmpa      V.LocalCnt,u
+                    bls       CC_Done
+                    lda       V.LocalCnt,u
+CC_Done             rts
+
 SetupDMA2           pshs      a
                     clr       >FM11_DMA2_ADDR_H
                     stx       >FM11_DMA2_ADDR_M
-                    lda       #1
+                    lbsr      ChunkCount
                     sta       >FM11_DMA2_COUNT_H
                     clr       >FM11_DMA2_COUNT_L
                     puls      a
@@ -169,8 +190,8 @@ SendRWParams        lbsr      SelectDrive
                     sta       >FM11_MDC_DATA       address bits 15..8
                     lda       V.LocalSect+2,u
                     sta       >FM11_MDC_DATA       address bits 7..0
-                    lda       #1
-                    sta       >FM11_MDC_DATA       byte count = $0100
+                    lbsr      ChunkCount
+                    sta       >FM11_MDC_DATA       byte count high
                     clr       >FM11_MDC_DATA
                     clrb
                     andcc     #^Carry
@@ -227,9 +248,9 @@ WS_Error            orcc      #Carry
                     rts
 
 Advance             inc       V.LocalSect+2,u
-                    bcc       ADV_Buf
+                    bne       ADV_Buf
                     inc       V.LocalSect+1,u
-                    bcc       ADV_Buf
+                    bne       ADV_Buf
                     inc       V.LocalSect,u
 ADV_Buf             inc       V.LocalBuf,u        +$0100 in 64K Level 1 space
                     rts
@@ -242,11 +263,12 @@ ll_read             lda       V.PhysSect,u
                     sta       V.LocalCnt,u
                     ldx       V.CchPSpot,u
                     stx       V.LocalBuf,u
-RD_Loop             lbsr      ReadSector
+RD_Loop             tst       V.LocalCnt,u
+                    lbeq      IO_Complete
+                    lbsr      ReadSector
                     bcs       RD_Exit
-                    lbsr      Advance
-                    dec       V.LocalCnt,u
-                    bne       RD_Loop
+                    lbsr      AdvanceChunk
+                    bra       RD_Loop
                     clrb
                     andcc     #^Carry
 RD_Exit             rts
@@ -259,14 +281,26 @@ ll_write            lda       V.PhysSect,u
                     sta       V.LocalCnt,u
                     ldx       V.CchPSpot,u
                     stx       V.LocalBuf,u
-WR_Loop             lbsr      WriteSector
+WR_Loop             tst       V.LocalCnt,u
+                    lbeq      IO_Complete
+                    lbsr      WriteSector
                     bcs       WR_Exit
-                    lbsr      Advance
-                    dec       V.LocalCnt,u
-                    bne       WR_Loop
+                    lbsr      AdvanceChunk
+                    bra       WR_Loop
                     clrb
                     andcc     #^Carry
 WR_Exit             rts
+
+IO_Complete         clrb
+                    andcc     #^Carry
+                    rts
+
+AdvanceChunk        lbsr      ChunkCount
+AC_Loop             lbsr      Advance
+                    dec       V.LocalCnt,u
+                    deca
+                    bne       AC_Loop
+                    rts
 
 ll_getstat          ldx       PD.RGS,y
                     lda       R$B,x
@@ -309,8 +343,8 @@ HDWriteAsset        stx       V.LocalBuf,u
                     stb       V.LocalCnt,u
 HDWA_Loop           lbsr      WriteSector
                     bcs       HDWA_Exit
-                    lbsr      Advance
-                    dec       V.LocalCnt,u
+                    lbsr      AdvanceChunk
+                    tst       V.LocalCnt,u
                     bne       HDWA_Loop
                     clrb
                     andcc     #^Carry
