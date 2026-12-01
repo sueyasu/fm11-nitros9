@@ -213,7 +213,11 @@
 tylg                set       FlMgr+Objct ; define assembly-time symbol tylg
 atrv                set       ReEnt+rev ; define assembly-time symbol atrv
 rev                 set       0         ; define assembly-time symbol rev
+                  IFNE      fm11
+edition             equ       19        ; FM-11 private block write
+                  ELSE
 edition             equ       18        ; define constant edition
+                  ENDC
 
                     mod       eom,SCFName,tylg,atrv,SCFEnt,0 ; emit OS-9 module header
 
@@ -1083,11 +1087,25 @@ g.done              leas      1,s       ; kill max. count of characters to use
                     leau      b,u       ; go up B characters in U, too
                     stu       5,s       ; save old U, too
                     puls      b,x,y,u   ; restore registers
-                    bra       CheckWriteComplete ; do end-buffer checks and continue
+                    lbra      CheckWriteComplete ; do end-buffer checks and continue
 
 no.wptr             puls      b,x,y,u   ; restore all registers
                   ENDC
-WriteNextCharacter  lda       ,u+       ; get character to write
+WriteNextCharacter
+                  IFNE      fm11
+* Only raw I$Write can bypass SCF's per-byte line/uppercase handling.
+                    tst       PD.RAW,y
+                    beq       FM11WriteByte
+                    lbsr      FM11WriteRun
+                    lbcs      HandleWriteError
+                    tstb
+                    beq       FM11WriteByte
+                    abx
+                    leau      b,u
+                    lbra      CheckWriteComplete
+FM11WriteByte
+                  ENDC
+                    lda       ,u+       ; get character to write
                     ldb       PD.RAW,y  ; raw mode?
                     bne       WriteCharacter ; yes, go write it
                     ldb       PD.UPC,y  ; force uppercase?
@@ -1098,12 +1116,12 @@ HandleLineFeed      cmpa      #C$LF     ; is it a Line feed?
                     lda       #C$CR     ; get code for carriage return
                     ldb       PD.ALF,y  ; auto Line feed?
                     bne       WriteCharacter ; yes, go print carriage return first
-                    bsr       WriteCharacterPaged ; print carriage return
+                    lbsr      WriteCharacterPaged ; print carriage return
                     bcs       HandleWriteError ; if error, go wait for device
                     lda       #C$LF     ; now, print the line feed
 
 * Write character to device (call driver)
-WriteCharacter      bsr       WriteCharacterPaged ; go write it to device
+WriteCharacter      lbsr      WriteCharacterPaged ; go write it to device
                     bcs       HandleWriteError ; if error, go wait for device
                     ldb       #1        ; bump up # chars we have written
                     abx                 ; add b to x for indexed byte advance
@@ -1132,6 +1150,66 @@ HandleWriteError    leas      2,s       ; purge stack
                     pshs      b,cc      ; preserve registers
                     bsr       SaveWriteCount ; wait for device
                     puls      pc,b,cc   ; restore & return
+
+                  IFNE      fm11
+* Private extension negotiated by exact driver name and entry signature.
+* Input X=total written, Y=path descriptor, U=system write buffer.
+* Output B=bytes consumed or zero; carry/B report a driver error.
+FM11WriteRun        pshs      x,y,u
+                    ldx       PD.DEV,y
+                    ldu       V$DRIV,x
+                    ldd       M$Name,u
+                    leau      d,u
+                    ldd       ,u
+                    cmpd      #"fm
+                    bne       FM11NoRun
+                    ldd       2,u
+                    cmpd      #"11
+                    bne       FM11NoRun
+                    ldd       4,u
+                    cmpd      #"co
+                    bne       FM11NoRun
+                    ldd       6,u
+                    cmpd      #"ns
+                    bne       FM11NoRun
+                    ldd       8,u
+                    cmpd      #"ol
+                    bne       FM11NoRun
+                    lda       10,u
+                    cmpa      #$E5
+                    bne       FM11NoRun
+                  IFGT      Level-1
+                    lda       11,u
+                    cmpa      #4
+                    blo       FM11NoRun
+                    ldy       V$DRIVEX,x
+                  ELSE
+                    lda       11,u
+                    cmpa      #15
+                    blo       FM11NoRun
+                    ldy       V$DRIV,x
+                    ldd       M$EXEC,y
+                    leay      d,y
+                  ENDC
+                    ldd       21,y
+                    cmpd      #"FM
+                    bne       FM11NoRun
+                    ldd       23,y
+                    cmpd      #"11
+                    bne       FM11NoRun
+                    ldd       25,y
+                    cmpd      #"B1
+                    bne       FM11NoRun
+                    ldu       V$STAT,x
+                    clr       V.WAKE,u
+                    ldx       4,s
+                    tfr       x,d
+                    negb                ; bytes to end of 256-byte SCF page
+                    jsr       18,y
+                    puls      x,y,u,pc
+FM11NoRun           clrb
+                    puls      x,y,u,pc
+                  ENDC
 
 * Check for end of page (part of send char to driver)
 WriteCharacterPaged pshs      u,y,x,a   ; preserve registers
