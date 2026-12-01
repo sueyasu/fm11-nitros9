@@ -77,7 +77,7 @@ V.KbdFIFO           rmb       64
 MemSize             equ       .
 
 rev                 set       0
-edition             set       3
+edition             set       4
 
                     mod       ModSize,ModName,Drivr+Objct,ReEnt+rev,ModEntry,MemSize
 
@@ -95,6 +95,9 @@ ModEntry            lbra      Init
                     lbra      GStt
                     lbra      SStt
                     lbra      Term
+* FM-11 private SCF block-write extension, after the six standard entries.
+                    lbra      WriteBlock
+                    fcc       /FM11B1/
 
 ********************************************************************
 * Init
@@ -204,6 +207,49 @@ Write               lbsr      AnsiPutC
                     clrb
                     andcc     #^Carry
                     rts
+
+* SCF private fast path: X=system buffer, B=available bytes (1..64),
+* U=device statics. Return B=consumed bytes; zero means use byte path.
+* No caller buffer or ANSI state is changed by declining a run.
+WriteBlock          tst       V.AnsiState,u
+                    bne       WBDecline
+                    pshs      b
+                    clrb
+WBScan              cmpb      ,s
+                    beq       WBScanned
+                    lda       b,x
+                    cmpa      #$20
+                    blo       WBScanned
+                    cmpa      #$7E
+                    bhi       WBScanned
+                    incb
+                    bra       WBScan
+WBScanned           leas      1,s
+                    cmpb      #2
+                    blo       WBDecline
+                    lbsr      ScreenPutString
+                    bcs       WBError
+* Match the existing byte-at-a-time printable cursor tracking.
+* A run is at most 64 bytes, so it can wrap at most once on 80 columns.
+                    pshs      b
+                    addb      V.CurCol,u
+                    cmpb      #SCR_COLS
+                    bls       WBCol
+                    subb      #SCR_COLS
+                    lda       V.CurRow,u
+                    cmpa      #SCR_ROWS
+                    bhs       WBCol
+                    inc       V.CurRow,u
+WBCol               stb       V.CurCol,u
+                    puls      b
+                    andcc     #^Carry
+                    rts
+WBDecline           clrb
+                    rts
+WBError             ldb       #E$Write
+                    orcc      #Carry
+                    rts
+
 
 ********************************************************************
 * GetStat
