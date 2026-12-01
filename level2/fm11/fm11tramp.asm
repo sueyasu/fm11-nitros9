@@ -32,8 +32,7 @@ FM11TrSWI2
                     bra       FM11TrSWICommon
                     fill      $00,(FM11_L2_FIRQ-FM11_L2_TRAMP)-(*-FM11TrImageStart)
 FM11TrFIRQ
-                    lda       #D.FIRQ
-                    bra       FM11TrTrapCommon
+                    lbra      FM11FIRQ
                     fill      $00,(FM11_L2_IRQ-FM11_L2_TRAMP)-(*-FM11TrImageStart)
 FM11TrIRQ
                     orcc      #IntMasks
@@ -91,10 +90,6 @@ FM11TrTrapCommon
                     tfr       s,u
                     ldy       #FM11_L2_SWISTACK
                     ldb       #R$Size
-                    lda       >FM11_L2_STATE+1
-                    cmpa      #D.FIRQ
-                    bne       FM11TrTrapCopy
-                    ldb       #3
 FM11TrTrapCopy      lda       ,u+
                     sta       ,y+
                     decb
@@ -232,6 +227,36 @@ FM11TrFlip0
                     lda       >FM11_L2_STATE+5
                     tfr       a,cc
                     rts
+
+* Normalize before selecting task 0 so all user registers and the
+* original user stack are still accessible. Use the existing IRQ path
+* for scheduler and MMU transitions after claiming FD04.
+FM11FIRQ
+* FIRQ normally stacks only CC/PC. CWAI (and HD6309 full-frame
+* FIRQ) already saved everything. Expand a short frame in place,
+* preserving the interrupted register values before changing A/DP.
+                    tst       ,s
+                    bmi       FM11FirqFull
+                    leas      -1,s
+                    pshs      y,x,dp
+                  IFNE      H6309
+                    pshsw
+                  ENDC
+                    pshs      d
+                    lda       R$PC-2,s
+                    stu       R$U-1,s
+                    ora       #$80
+                    pshs      a
+FM11FirqFull
+                    lda       >FM11_EVENT
+                    bita      #1
+                    beq       FM11FirqReturn
+                    tst       >FM11_EVENT_ENABLED
+                    beq       FM11FirqDiscard
+                    sta       >FM11_EVENT_PENDING
+                    lbra      FM11TrIRQ
+FM11FirqDiscard     sta       >FM11_EVENT
+FM11FirqReturn      rti
 
                     fill      $00,(FM11_L2_TRAMP_END-FM11_L2_TRAMP)-(*-FM11TrImageStart)
 

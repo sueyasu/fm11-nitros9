@@ -637,9 +637,42 @@ eom                 equ       *         ; define assembler symbol
 *]]] NOT(CORSHAM port | Wildbits port)
                   ENDC
 
+                  IFNE      fm11
+FM11FIRQ
+* FIRQ normally stacks only CC/PC. CWAI (and HD6309 full-frame
+* FIRQ) already saved everything. Expand a short frame in place,
+* preserving the interrupted register values before changing A/DP.
+                    tst       ,s
+                    bmi       FM11FirqFull
+                    leas      -1,s
+                    pshs      y,x,dp
+                  IFNE      H6309
+                    pshsw
+                  ENDC
+                    pshs      d
+                    lda       R$PC-2,s
+                    stu       R$U-1,s
+                    ora       #$80
+                    pshs      a
+FM11FirqFull
+                    lda       >FM11_EVENT
+                    bita      #1
+                    beq       FM11FirqReturn
+                    tst       >FM11_EVENT_ENABLED
+                    beq       FM11FirqDiscard
+                    sta       >FM11_EVENT_PENDING
+                    jmp       [>D.SvcIRQ]
+FM11FirqDiscard     sta       >FM11_EVENT
+FM11FirqReturn      rti
+                  ENDC
+
 Vectors             fdb       SWI3      ; sWI3
                     fdb       SWI2      ; sWI2
+                  IFNE      fm11
+                    fdb       FM11FIRQ
+                  ELSE
                     fdb       DUMMY     ; fIRQ
+                  ENDC
                     fdb       SVCIRQ    ; iRQ
                     fdb       SWI       ; sWI
                     fdb       SVCNMI    ; nMI

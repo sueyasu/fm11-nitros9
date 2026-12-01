@@ -204,3 +204,30 @@ SCF control-character handling and concurrent output. Test both
 levels and CPUs, including Level 2 task/MMU context, driver termination,
 queue overflow, Ctrl-C/BREAK and idle CPU load. Do not issue blocking
 subsystem mailbox calls inside the ISR.
+
+## OPT-4B initial implementation
+
+The main 6809 card delivers FD04 as FIRQ (emulator 152ae13).
+Normalize a short frame to the full kernel frame, preserving native
+6309 W; CWAI/full FIRQ already has a complete frame. Level 1 forwards
+to D.SvcIRQ. Level 2 expands the frame in fixed SRAM code before
+entering its existing IRQ trampoline and MMU/scheduler path. FD04 is
+read once at FIRQ entry, then a RAM shadow is registered with F$IRQ;
+the ISR reads FD20/22/21 and writes FD04 to acknowledge. Unregistered
+ATTENTION and BREAK-only events are discarded, not passed to an
+unclaimed IRQ poll. The fixed L2 trampoline must still fit below FFF0.
+
+Both console drivers enable flag 12 using 0Fh, register a 63-byte
+receive FIFO, and use F$Sleep(0) / S$Wake rather than repeatedly issuing
+2Dh in the normal input path. SS.Ready uses the same FIFO and cache.
+The legacy INKEY 2 path remains for registration or flag setup failure
+and sleeps for two ticks instead of immediate requeue. Term clears
+flag 12 before removing the handler. FIFO overflow drops newest data.
+The standard flag-12 protocol delivers cooked character codes, not
+the original raw flags: the native cursor codes 1E/1F/1D/1C are mapped
+to 80/81/82/83 on echo-off paths, so corresponding literal control
+characters cannot be distinguished from cursor keys. DEL is 7F.
+Physical BREAK remains ignored. No mailbox operation is issued in ISR.
+This implementation is pending build and OS-level tests on all four
+Level/CPU combinations, both ROM types, repeated keys and concurrent
+console I/O. Also check Ctrl-C, raw editors, SS.Ready and deiniz/in​​iz.

@@ -136,6 +136,15 @@ UART_CTRL           EQU       $FD07
 UART_TXRDY          EQU       $01
 UART_RXRDY          EQU       $02
 
+* FD04 is read-to-clear. The FIRQ front end captures it once; F$IRQ
+* polls the non-destructive shadow instead of touching FD04.
+FM11_EVENT          equ       $FD04
+FM11_EVENT_TYPE     equ       $FD20
+FM11_EVENT_FLAGS    equ       $FD21
+FM11_EVENT_DATA     equ       $FD22
+* Fixed SRAM, outside the task-dependent map and saved user S.
+FM11_EVENT_PENDING  equ       $FEC8
+FM11_EVENT_ENABLED  equ       $FEC9
 FM11_IRQEN          EQU       $FD02
 FM11_IRQSTAT        EQU       $FD03
 FM11_IRQ_PTM        EQU       $10

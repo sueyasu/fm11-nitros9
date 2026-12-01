@@ -23,7 +23,7 @@
 *
 * Screen size is reported as 80x25.
 *
-* Keyboard input uses INKEY 2 ($2D). ASCII/control keys are returned
+* Keyboard input normally uses flag 12 ATTENTION events; INKEY 2 is fallback. ASCII/control keys are returned
 * directly.  DEL and the four cursor keys use the same normalization
 * as the Level 1 driver.
 ********************************************************************
@@ -69,10 +69,15 @@ V.WorkCol           rmb       1
 V.LineRow           rmb       1
 V.LineCol           rmb       1
 V.NativeAttr        rmb       1
+V.KbdIRQ            rmb       1
+V.KbdWait           rmb       1
+V.KbdHead           rmb       1
+V.KbdTail           rmb       1
+V.KbdFIFO           rmb       64
 MemSize             equ       .
 
 rev                 set       0
-edition             set       2
+edition             set       3
 
                     mod       ModSize,ModName,Drivr+Objct,ReEnt+rev,ModEntry,MemSize
 
@@ -121,6 +126,11 @@ Init                clr       V.KbdValid,u
                     lbsr      ScreenPutC
                     lda       #C$HOME
                     lbsr      ScreenPutC
+                    clr       V.KbdIRQ,u
+                    clr       V.KbdWait,u
+                    clr       V.KbdHead,u
+                    clr       V.KbdTail,u
+                    lbsr      KeyIRQInit
                     clrb
                     andcc     #^Carry
                     rts
@@ -128,30 +138,59 @@ Init                clr       V.KbdValid,u
 ********************************************************************
 * Term
 ********************************************************************
-Term                clrb
+Term                tst       V.KbdIRQ,u
+                    beq       TermOK
+                    lda       #$0E
+                    lbsr      KeyMode
+                    bcs       TermFailed
+                    lbsr      KeyIRQRemove
+TermOK              clrb
                     andcc     #^Carry
+                    rts
+TermFailed          ldb       #E$NotRdy
+                    orcc      #Carry
                     rts
 
 ********************************************************************
 * Read
 ********************************************************************
-Read                tst       V.KbdValid,u
-                    beq       ReadPoll
-                    clr       V.KbdValid,u
-                    lda       V.KbdChar,u
-                    bra       ReadDone
-
-ReadPoll            lbsr      KeyboardPoll
-                    bcs       ReadYield
+Read                pshs      cc
+ReadPoll            orcc      #IntMasks
+                    lbsr      KeyboardPoll
                     tstb
                     bne       ReadReady
-ReadYield           ldx       #1
+                    tst       V.KbdIRQ,u
+                    beq       ReadLegacyWait
+* Publish waiter before enabling interrupts. S$Wake sent before
+* F$Sleep is consumed by the kernel instead of losing the wakeup.
+                    ldx       >D.Proc
+                    lda       P$ID,x
+                    sta       V.KbdWait,u
+                    ldx       #0
+                    bra       ReadSleep
+ReadLegacyWait      ldx       #2
+ReadSleep           andcc     #^IntMasks
                     os9       F$Sleep
-                    bra       ReadPoll
+                    orcc      #IntMasks
+                    clr       V.KbdWait,u
+                    ldx       >D.Proc
+                    lda       P$State,x
+                    bita      #Condem
+                    bne       ReadAbort
+                    ldb       P$Signal,x
+                    cmpb      #S$Wake
+                    bls       ReadPoll
+                    cmpb      #S$Intrpt
+                    bhi       ReadPoll
+                    bra       ReadError
+ReadAbort           ldb       #E$PrcAbt
+ReadError           puls      cc
+                    orcc      #Carry
+                    rts
 ReadReady           lda       V.KbdChar,u
                     clr       V.KbdValid,u
-
-ReadDone            clrb
+                    puls      cc
+                    clrb
                     andcc     #^Carry
                     rts
 
@@ -839,7 +878,136 @@ RPDone              andcc     #^Carry
 ********************************************************************
 * KeyboardPoll
 ********************************************************************
-KeyboardPoll        tst       V.KbdValid,u
+* Foreground only: dequeue under both interrupt masks. Legacy
+* polling remains a fallback if firmware rejects flag 12 or F$IRQ fails.
+KeyboardPoll        tst       V.KbdIRQ,u
+                    lbeq      KeyboardLegacy
+                    pshs      cc,x
+                    orcc      #IntMasks
+                    tst       V.KbdValid,u
+                    bne       KIRQReady
+KIRQNext            ldb       V.KbdHead,u
+                    cmpb      V.KbdTail,u
+                    beq       KIRQEmpty
+                    leax      V.KbdFIFO,u
+                    lda       b,x
+                    incb
+                    andb      #$3F
+                    stb       V.KbdHead,u
+* Native cooked console cursor codes. Raw/echo-off paths retain the
+* established editor codes; echo-on paths ignore cursor movement.
+                    cmpa      #$1E
+                    beq       KIRQUp
+                    cmpa      #$1F
+                    beq       KIRQDown
+                    cmpa      #$1D
+                    beq       KIRQLeft
+                    cmpa      #$1C
+                    bne       KIRQSave
+                    lda       #$83
+                    bra       KIRQCursor
+KIRQUp              lda       #$80
+                    bra       KIRQCursor
+KIRQDown            lda       #$81
+                    bra       KIRQCursor
+KIRQLeft            lda       #$82
+KIRQCursor          tst       PD.EKO,y
+                    bne       KIRQNext
+KIRQSave            sta       V.KbdChar,u
+                    lda       #1
+                    sta       V.KbdValid,u
+KIRQReady           puls      cc,x
+                    ldb       #1
+                    andcc     #^Carry
+                    rts
+KIRQEmpty           puls      cc,x
+                    clrb
+                    andcc     #^Carry
+                    rts
+
+KeyIRQPacket        fcb       0,1,$80
+
+KeyIRQInit          pshs      cc,y
+                    orcc      #IntMasks
+                    clr       >FM11_EVENT_PENDING
+                    ldd       #FM11_EVENT_PENDING
+                    leax      KeyIRQPacket,pcr
+                    leay      KeyIRQService,pcr
+                    os9       F$IRQ
+                    bcs       KeyIRQInitDone
+                    orcc      #IntMasks
+                    lda       #1
+                    sta       >FM11_EVENT_ENABLED
+                    sta       V.KbdIRQ,u
+                    lda       #$0F
+                    lbsr      KeyMode
+                    bcc       KeyIRQInitDone
+* Unsupported console flag: restore polling mode and remove handler.
+                    lda       #$0E
+                    lbsr      KeyMode
+                    lbsr      KeyIRQRemove
+KeyIRQInitDone      puls      cc,y,pc
+
+KeyIRQRemove        pshs      cc,y
+                    orcc      #IntMasks
+                    clr       >FM11_EVENT_ENABLED
+                    clr       >FM11_EVENT_PENDING
+                    clr       V.KbdIRQ,u
+                    clr       V.KbdWait,u
+                    lda       >FM11_EVENT
+                    bita      #1
+                    beq       KeyIRQUnlink
+                    sta       >FM11_EVENT
+KeyIRQUnlink        ldd       #FM11_EVENT_PENDING
+                    ldx       #0
+                    os9       F$IRQ
+                    puls      cc,y,pc
+
+* Poll dispatch enters with U=device statics, DP=kernel. No mailbox
+* commands or blocking operations here. FD04 was claimed by FIRQ.
+KeyIRQService       clr       >FM11_EVENT_PENDING
+                    lda       >FM11_EVENT_TYPE
+                    bita      #8
+                    beq       KeyIRQAck
+                    lda       >FM11_EVENT_DATA
+                    ldb       >FM11_EVENT_FLAGS
+                    bitb      #1
+                    bne       KeyIRQAck
+                    ldb       V.KbdTail,u
+                    pshs      b
+                    incb
+                    andb      #$3F
+                    cmpb      V.KbdHead,u
+                    beq       KeyIRQFull
+                    stb       V.KbdTail,u
+                    puls      b
+                    leax      V.KbdFIFO,u
+                    sta       b,x
+                    lda       V.KbdWait,u
+                    beq       KeyIRQAck
+                    clr       V.KbdWait,u
+                    ldb       #S$Wake
+                    os9       F$Send
+                    bra       KeyIRQAck
+KeyIRQFull          leas      1,s
+KeyIRQAck           sta       >FM11_EVENT
+                    clrb
+                    andcc     #^Carry
+                    rts
+
+* Set/clear just flag 12, preserving the other console flags.
+KeyMode             pshs      a,b,x,y
+                    ldb       #12
+                    lbsr      KeyModeCall
+                    bcs       KeyModeExit
+                    tst       >FM11_SUB_SHARED
+                    beq       KeyModeExit
+                    orcc      #Carry
+KeyModeExit         puls      a,b,x,y,pc
+KeyModeCall         pshs      a,b,x,y
+                    lbra      SPCStart
+
+KeyboardLegacy      tst       V.KbdValid,u
                     beq       KPQueued
                     ldb       #1
                     andcc     #^Carry

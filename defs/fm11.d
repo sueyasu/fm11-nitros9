@@ -8,6 +8,15 @@ SHIFTBIT            EQU       %00000001
 Bt.Start            EQU       $EB00
 Bt.Size             EQU       $1080
 * FM-11 interrupt controller / PTM (MC6840-compatible timer)
+* FD04 is read-to-clear. The FIRQ front end captures it once; F$IRQ
+* polls the non-destructive shadow instead of touching FD04.
+FM11_EVENT          equ       $FD04
+FM11_EVENT_TYPE     equ       $FD20
+FM11_EVENT_FLAGS    equ       $FD21
+FM11_EVENT_DATA     equ       $FD22
+* Reserved common kernel DP bytes below $20.
+FM11_EVENT_PENDING  equ       $001E
+FM11_EVENT_ENABLED  equ       $001F
 FM11_IRQEN          EQU       $FD02
 FM11_IRQSTAT        EQU       $FD03
 FM11_IRQ_PTM        EQU       $10
