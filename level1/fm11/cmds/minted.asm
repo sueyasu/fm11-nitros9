@@ -1365,12 +1365,13 @@ _stack              set       8
                     beq       @end
                     ldb       <width+1
                     stb       _col,s
-                    lda       <height+1
-                    inca
-                    suba      _row,s
-                    mul
-                    ldy       <scrbuf
+* Advance from the start of the current destination row, including
+* short lines. Works for partial redraws starting at any screen row.
+                    ldy       _scrstart,s
+                    clra
+                    ldb       <width+1
                     leay      d,y
+                    sty       _scrstart,s
                     bra       @cont
 @nextstr            ldx       _curstr,s
                     ldx       2,x
@@ -1621,9 +1622,17 @@ _input
                     ldy       #1
                     leax      key,u
                     os9       I$Read
+                    bcs       @readerror
                     ldb       <sgn_code
                     cmpb      #S$Abort
                     lbeq      @end
+                    cmpy      #1
+                    bne       @locate
+                    bra       _redo
+@readerror          ldb       <sgn_code
+                    cmpb      #S$Abort
+                    lbeq      @end
+                    lbra      @locate
 _redo               lda       <key
 @up
                     cmpa      #K$Up
@@ -1692,6 +1701,10 @@ _redo               lda       <key
                     lbra      @input
 @char               cmpa      #$20
                     blo       @ctrl_r
+* Only printable ASCII from the FM-11 keyboard enters the text buffer.
+* Recognized extended editing keys were dispatched above.
+                    cmpa      #$7e
+                    lbhi      @input
                     lbsr      _inschar
                     lbra      @input
 @ctrl_r             cmpa      #K$CtrlR
@@ -1883,7 +1896,7 @@ __backspace         pshs      a,b,x,y
                     leay      5,y
                     cmpy      <topptr
                     beq       @joinline
-                    lda       <cx
+                    lda       <width+1
                     deca
                     sta       <cx
                     sta       <tcx
@@ -2008,10 +2021,8 @@ _renderdel          pshs      a,b
                     tfr       a,b
                     clra
                     lbsr      _gotoxy
-                    ldd       <height
-                    incb
-                    lbsr      _scrdraw
                     puls      a,b
+                    lbsr      _scrdraw
                     lbsr      _render
                     puls      a,b,pc
 @renderall          lbsr      _renderall
@@ -2128,7 +2139,7 @@ _splitline          lda       #K$ShiftRight
                     ldb       <cx
                     leax      b,x
                     lbsr      _strlen
-                    addb      #16
+                    addd      #16
                     std       <malsize
                     tfr       d,x
                     ldy       <topstr
@@ -2208,13 +2219,13 @@ _inschar            lda       #K$ShiftRight
                     ldb       <cx
                     leax      b,x
                     tfr       x,y
-                    clrb
-@goend              incb
-                    lda       ,y+
+@goend              lda       ,y+
                     bne       @goend
+* Move the terminator and the complete suffix, without an 8-bit count.
 @move               lda       ,-y
                     sta       1,y
-                    decb
+                    pshs      x
+                    cmpy      ,s++
                     bne       @move
                     lda       <curchar
                     sta       ,x
