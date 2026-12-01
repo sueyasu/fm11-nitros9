@@ -47,27 +47,21 @@ main                orcc      #$50
                     sta       >FM11_FDC_SIDE
                     sta       >FM11_FDC_SECTOR
                     ldx       #BOOT_DEST
-                    ldy       #BOOT_SECTORS
-
-next_sector         lbsr      read_sector
+                    ldd       #BOOT_SECTORS*256
+                    lbsr      read_run
                     lbcs      boot_error
-                    inc       >FM11_FDC_SECTOR
-                    leay      -1,y
-                    cmpy      #0
-                    bne       next_sector
                     jmp       BOOT_ENTRY
 
-* Use HD6844 DMA terminal count rather than the FDC interrupt.
-* One physical sector is 256 bytes on the 2HD MFM boottrack.
-read_sector         clr       >FM11_DMA1_MODE
+* One multiple-record command per side-track, D=bytes, X=destination.
+read_run            clr       >FM11_DMA1_MODE
                     stx       >FM11_DMA1_ADDR
-                    ldd       #256
                     std       >FM11_DMA1_COUNT
                     lda       #DMA_READ_MODE
                     sta       >FM11_DMA1_MODE
-                    lda       #FDC_READSEC
+                    lda       #$90
                     sta       >FM11_FDC_CMD
-                    ldu       #$FFFF
+                    ldy       #8
+dma_outer           ldu       #$FFFF
 dma_wait            lda       >FM11_DMA1_MODE
                     bita      #DMA_ERROR
                     bne       read_fail
@@ -79,16 +73,20 @@ dma_wait            lda       >FM11_DMA1_MODE
                     leau      -1,u
                     cmpu      #0
                     bne       dma_wait
-                    bra       read_fail
-dma_done            clr       >FM11_DMA1_MODE
-                    lda       >FM11_FDC_CMD
+                    leay      -1,y
+                    bne       dma_outer
+read_fail           clr       >FM11_DMA1_MODE
+                    lda       #$D0
+                    sta       >FM11_FDC_CMD
+                    orcc      #1
+                    rts
+dma_done            lda       >FM11_FDC_CMD
                     bita      #FDC_ERRMASK
                     bne       read_fail
-                    leax      256,x
+                    bita      #1
+                    bne       dma_wait
+                    clr       >FM11_DMA1_MODE
                     andcc     #$FE
-                    rts
-read_fail           clr       >FM11_DMA1_MODE
-                    orcc      #$01
                     rts
 boot_error          bra       boot_error
 

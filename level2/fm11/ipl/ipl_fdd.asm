@@ -45,36 +45,28 @@ main                orcc      #$50
                     lda       #5
                     sta       >FDC_SECTOR
                     ldx       #BOOT_DEST
-                    ldy       #BOOT_SECTORS
-
-next_sector         lbsr      read_sector
+                    ldd       #12*256
+                    lbsr      read_run
                     lbcs      boot_error
-                    inc       >FDC_SECTOR
-                    lda       >FDC_SECTOR
-                    cmpa      #17
-                    blo       chs_done
                     lda       #1
-                    sta       >FDC_SECTOR
-                    lda       >FDC_SIDE
-                    eora      #1
                     sta       >FDC_SIDE
-chs_done            leay      -1,y
-                    cmpy      #0
-                    bne       next_sector
+                    sta       >FDC_SECTOR
+                    ldx       #BOOT_DEST+12*256
+                    ldd       #(BOOT_SECTORS-12)*256
+                    lbsr      read_run
+                    lbcs      boot_error
                     jmp       BOOT_ENTRY
 
-* Program one physical 256-byte sector, then wait for HD6844
-* terminal count. Checking only the FDC interrupt is insufficient:
-* the DMA must have delivered every byte before the boot proceeds.
-read_sector         clr       >DMA0_MODE
+* One multiple-record command per side-track, D=bytes, X=destination.
+read_run            clr       >DMA0_MODE
                     stx       >DMA0_ADDR
-                    ldd       #256
                     std       >DMA0_COUNT
                     lda       #DMA_READ_MODE
                     sta       >DMA0_MODE
-                    lda       #FDC_READSEC
+                    lda       #$90
                     sta       >FDC_CMD
-                    ldu       #$FFFF
+                    ldy       #8
+dma_outer           ldu       #$FFFF
 dma_wait            lda       >DMA0_MODE
                     bita      #DMA_ERROR
                     bne       read_fail
@@ -86,16 +78,20 @@ dma_wait            lda       >DMA0_MODE
                     leau      -1,u
                     cmpu      #0
                     bne       dma_wait
-                    bra       read_fail
-dma_done            clr       >DMA0_MODE
-                    lda       >FDC_CMD
+                    leay      -1,y
+                    bne       dma_outer
+read_fail           clr       >DMA0_MODE
+                    lda       #$D0
+                    sta       >FDC_CMD
+                    orcc      #1
+                    rts
+dma_done            lda       >FDC_CMD
                     bita      #FDC_ERRMASK
                     bne       read_fail
-                    leax      256,x
+                    bita      #1
+                    bne       dma_wait
+                    clr       >DMA0_MODE
                     andcc     #$FE
-                    rts
-read_fail           clr       >DMA0_MODE
-                    orcc      #$01
                     rts
 boot_error          bra       boot_error
 
