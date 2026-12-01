@@ -947,7 +947,7 @@ WriteAsset2D256     pshs      cc
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA0_MODE
-                    lda       #FM11_MFDC_WRITESEC+FM11_MFDC_WRITESEC0
+                    lda       #FM11_MFDC_WRITESEC+$10
                     sta       >FM11_MFDC_CMD
                     puls      cc
                     lbsr      DMA0Wait
@@ -968,7 +968,7 @@ WriteAsset2HD256    pshs      cc
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
-                    lda       #FM11_FDC_WRITESEC+FM11_FDC_WRITESEC0
+                    lda       #FM11_FDC_WRITESEC+$10
                     sta       >FM11_FDC_CMD
                     puls      cc
                     lbsr      DMA1Wait
@@ -989,7 +989,7 @@ WriteAsset2HD128    pshs      cc
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
-                    lda       #FM11_FDC_WRITESEC+FM11_FDC_WRITESEC0
+                    lda       #FM11_FDC_WRITESEC+$10
                     sta       >FM11_FDC_CMD
                     puls      cc
                     lbsr      DMA1Wait
