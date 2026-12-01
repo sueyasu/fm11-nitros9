@@ -17,7 +17,7 @@
 tylg                set       Prgrm+Objct
 atrv                set       ReEnt+rev
 rev                 set       $03
-edition             set       8
+edition             set       9
 
                     mod       eom,name,tylg,atrv,start,size
 
@@ -68,6 +68,7 @@ scrline             rmb       2                   ; current top screen line
 curline             rmb       2                   ; current cursor screen line
 scrlines            rmb       2                   ; total screen lines
 undoptr             rmb       2                   ; undo first item
+undotail            rmb       2                   ; undo newest item
 undoflag            rmb       1                   ;
 termcap             rmb       1                   ; terminal capabilities
 himem               rmb       2                   ; application high memory
@@ -513,11 +514,35 @@ _mrealloc           pshs      a,b,y
                     anda      #~$80
                     cmpd      <malsize            ; compare new size
                     lbeq      @end                ; return if the same
-                    bcc       @split              ; new size smaller, then split
+                    lbcc      @split              ; new size smaller, then split
                     leay      d,x
                     ldy       ,y
                     cmpy      #0
-                    beq       @endchain           ; end of chain ?
+                    lbeq      @endchain           ; end of chain ?
+* Try to grow into the next free block without moving the string.
+                    pshs      d
+                    tfr       y,d
+                    bita      #$80
+                    bne       @relocate
+                    addd      ,s
+                    subd      <malsize
+                    bcs       @relocate
+                    leas      2,s
+                    cmpd      #8
+                    blo       @takeall
+                    std       <remsize
+                    ldd       <malsize
+                    leay      d,x
+                    ora       #$80
+                    std       ,x
+                    ldd       <remsize
+                    std       ,y
+                    lbra      @end
+@takeall            addd      <malsize
+                    ora       #$80
+                    std       ,x
+                    lbra      @end
+@relocate           puls      d
                     tfr       x,y
                     ldx       <malsize
                     leax      -2,x                ; adjust header size
@@ -853,6 +878,7 @@ _reset              pshs      a,b,x,y
                     std       <curline
                     std       <scrlines
                     std       <undoptr
+                    std       <undotail
                     std       <cx
                     clr       <tcx
                     clr       <renderall
@@ -2225,7 +2251,7 @@ _inschar            lda       #K$ShiftRight
                     bra       @insert
 @expand             ldx       <topstr
                     ldd       <malsize
-                    addd      #10                 ;
+                    addd      #32                 ; amortize line growth
                     lbsr      _strres
                     lbcs      @error
                     clra
@@ -2247,15 +2273,19 @@ _inschar            lda       #K$ShiftRight
                     bne       @move
                     lda       <curchar
                     sta       ,x
-                    lbsr      __cntlines
-                    lbsr      _right
+* Only this logical line can have gained a screen row.
                     ldx       <topstr
                     leax      5,x
                     lbsr      _strrows
                     cmpb      <currows
-                    beq       @renderdel
-                    clr       <renderall
-                    com       <renderall
+                    beq       @advance
+                    stb       -1,x
+                    ldd       <scrlines
+                    addd      #1
+                    std       <scrlines
+                    lda       #$ff
+                    sta       <renderall
+@advance            lbsr      _right
 @renderdel
                     ldx       <topptr
                     lbsr      _strrows
@@ -2301,33 +2331,24 @@ _doend              lbsr      brkpnt
                     rts
 
 
+* Allocate before reading the tail: _malloc may evict old undo items.
 _undo_push          tst       <undoflag
                     lbne      @skip
                     pshs      a,b,x,y,u
-                    ldx       <undoptr
-                    beq       @first
-@loop
-                    ldy       2,x
-                    beq       @last
-                    tfr       y,x
-                    bra       @loop
-@last               tfr       x,y
                     ldx       #sizeof{undo_item}
                     lbsr      _malloc
-                    lbcs      @error
-                    stx       2,y
+                    bcs       @error
+                    ldy       <undotail
                     sty       ,x
                     clr       2,x
                     clr       3,x
+                    cmpy      #0
+                    beq       @first
+                    stx       2,y
                     bra       @set
-@first              ldx       #sizeof{undo_item}
-                    lbsr      _malloc
-                    lbcs      @error
-                    stx       <undoptr
-                    ldy       #0
-                    sty       ,x
-                    sty       2,x
-@set                sta       undo_item.key,x
+@first              stx       <undoptr
+@set                stx       <undotail
+                    sta       undo_item.key,x
                     ldd       <cx
                     std       undo_item.cx,x
                     ldd       <topstr
@@ -2341,41 +2362,38 @@ _undo_push          tst       <undoflag
 @skip               clr       <undoflag
                     rts
 
-_undo_pop           ldx       <undoptr
+_undo_pop           ldx       <undotail
                     beq       @end
-@next               ldd       2,x
-                    beq       @last
-                    tfr       d,x
-                    bra       @next
-@last               ldd       #0
                     ldy       ,x
+                    sty       <undotail
                     beq       @first
-                    std       2,y
+                    clr       2,y
+                    clr       3,y
                     bra       @pop
-@first              std       <undoptr
+@first              sty       <undoptr
 @pop                lbsr      _mfree
 @end                rts
 
-
 _undo_del           pshs      a,b,x,y
                     ldx       <undoptr
-                    cmpx      #0
                     beq       @end
-                    ldd       #0
-                    std       <undoptr
-                    lbsr      _mfree
                     ldy       2,x
-                    beq       @last
-                    ldd       #0
-                    std       ,y
                     sty       <undoptr
-@last               lda       undo_item.key,x
+                    beq       @empty
+                    clr       ,y
+                    clr       1,y
+                    bra       @free
+@empty              sty       <undotail
+@free               lda       undo_item.key,x
                     cmpa      #K$CtrlD
-                    bne       @end
-                    ldx       undo_item.topstr,x
+                    bne       @item
+                    ldy       undo_item.topstr,x
+                    pshs      x
+                    tfr       y,x
                     lbsr      _mfree
+                    puls      x
+@item               lbsr      _mfree
 @end                puls      a,b,x,y,pc
-
 
 
 _undo_undo          lbsr      _undo_pop
