@@ -339,8 +339,9 @@ SetupDMA1Address    pshs      d,x,y
 ********************************************************************
 * DMA0Wait - wait for DMA completion or error.
 ********************************************************************
-DMA0Wait            pshs      x
-                    ldx       #PIOTimeout
+DMA0Wait            pshs      x,b
+                    ldb       #8
+DMA0WaitOuter       ldx       #PIOTimeout
 DMA0WaitLoop        lda       >FM11_DMA0_MODE
                     bita      #FM11_DMA_ERROR
                     lbne       DMA0WaitError
@@ -349,15 +350,18 @@ DMA0WaitLoop        lda       >FM11_DMA0_MODE
                     leax      -1,x
                     cmpx      #0
                     lbne       DMA0WaitLoop
-DMA0WaitError       puls      x
+                    decb
+                    bne       DMA0WaitOuter
+DMA0WaitError       puls      b,x
                     orcc      #Carry
                     rts
-DMA0WaitDone        puls      x
+DMA0WaitDone        puls      b,x
                     andcc     #^Carry
                     rts
 
-DMA1Wait            pshs      x
-                    ldx       #PIOTimeout
+DMA1Wait            pshs      x,b
+                    ldb       #8
+DMA1WaitOuter       ldx       #PIOTimeout
 DMA1WaitLoop        lda       >FM11_DMA1_MODE
                     bita      #FM11_DMA_ERROR
                     lbne       DMA1WaitError
@@ -366,10 +370,12 @@ DMA1WaitLoop        lda       >FM11_DMA1_MODE
                     leax      -1,x
                     cmpx      #0
                     lbne       DMA1WaitLoop
-DMA1WaitError       puls      x
+                    decb
+                    bne       DMA1WaitOuter
+DMA1WaitError       puls      b,x
                     orcc      #Carry
                     rts
-DMA1WaitDone        puls      x
+DMA1WaitDone        puls      b,x
                     andcc     #^Carry
                     rts
 
@@ -701,12 +707,10 @@ LIPL2D              sta       >FM11_MFDC_DRIVE
                     clr       >FM11_MFDC_SIDE
                     lda       #1
                     sta       >FM11_MFDC_SECTOR
-LIPL2DLoop          lbsr      WriteAsset2D256
-                    lbcs       LIPLIOExit
-                    inc       V.LocalBuf,u
-                    inc       >FM11_MFDC_SECTOR
-                    dec       V.LocalCnt,u
-                    lbne       LIPL2DLoop
+                    lda       #4
+                    sta       V.RunCount,u
+                    lbsr      WriteAsset2D256
+                    lbcs      LIPLIOExit
                     lbsr      AssetFreeRAM
                     lbra      StatOK
 
@@ -720,14 +724,8 @@ LIPL2HD             cmpa      #4
                     clr       >FM11_FDC_SIDE
                     lda       #1
                     sta       >FM11_FDC_SECTOR
-LIPL2HDLoop         lbsr      WriteAsset2HD128
-                    lbcs       LIPLIOExit
-                    ldd       V.LocalBuf,u
-                    addd      #$0080
-                    std       V.LocalBuf,u
-                    inc       >FM11_FDC_SECTOR
-                    dec       V.LocalCnt,u
-                    lbne       LIPL2HDLoop
+                    lbsr      WriteAsset2HD128
+                    lbcs      LIPLIOExit
                     lbsr      AssetFreeRAM
                     lbra      StatOK
 
@@ -763,20 +761,19 @@ LBT2D               sta       >FM11_MFDC_DRIVE
                     clr       >FM11_MFDC_SIDE
                     lda       #5
                     sta       >FM11_MFDC_SECTOR
-LBT2DLoop           lbsr      WriteAsset2D256
-                    lbcs       LBTIOExit
-                    inc       V.LocalBuf,u
-                    inc       >FM11_MFDC_SECTOR
-                    lda       >FM11_MFDC_SECTOR
-                    cmpa      #17
-                    lblo       LBT2DNext
+                    lda       #12
+                    sta       V.RunCount,u
+                    lbsr      WriteAsset2D256
+                    lbcs      LBTIOExit
                     lda       #1
-                    sta       >FM11_MFDC_SECTOR
-                    lda       >FM11_MFDC_SIDE
-                    eora      #1
                     sta       >FM11_MFDC_SIDE
-LBT2DNext           dec       V.LocalCnt,u
-                    lbne       LBT2DLoop
+                    sta       >FM11_MFDC_SECTOR
+                    lda       #12
+                    sta       V.LocalBuf,u
+                    lda       #9
+                    sta       V.RunCount,u
+                    lbsr      WriteAsset2D256
+                    lbcs      LBTIOExit
                     lbsr      AssetFreeRAM
                     lbra      StatOK
 
@@ -791,12 +788,10 @@ LBT2HD              cmpa      #4
                     sta       >FM11_FDC_SIDE
                     lda       #1
                     sta       >FM11_FDC_SECTOR
-LBT2HDLoop          lbsr      WriteAsset2HD256
-                    lbcs       LBTIOExit
-                    inc       V.LocalBuf,u
-                    inc       >FM11_FDC_SECTOR
-                    dec       V.LocalCnt,u
-                    lbne       LBT2HDLoop
+                    lda       #21
+                    sta       V.RunCount,u
+                    lbsr      WriteAsset2HD256
+                    lbcs      LBTIOExit
                     lbsr      AssetFreeRAM
                     lbra      StatOK
 
@@ -947,12 +942,12 @@ SetupAssetDMA1      lda       V.AssetBlk+1,u
 WriteAsset2D256     pshs      cc
                     orcc      #IntMasks
                     lbsr      SetupAssetDMA0
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA0_COUNT_H
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA0_MODE
-                    lda       #FM11_MFDC_WRITESEC
+                    lda       #FM11_MFDC_WRITESEC+FM11_MFDC_WRITESEC0
                     sta       >FM11_MFDC_CMD
                     puls      cc
                     lbsr      DMA0Wait
@@ -968,12 +963,12 @@ WriteAsset2D256     pshs      cc
 WriteAsset2HD256    pshs      cc
                     orcc      #IntMasks
                     lbsr      SetupAssetDMA1
-                    lda       #1
+                    lda       V.RunCount,u
                     sta       >FM11_DMA1_COUNT_H
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
-                    lda       #FM11_FDC_WRITESEC
+                    lda       #FM11_FDC_WRITESEC+FM11_FDC_WRITESEC0
                     sta       >FM11_FDC_CMD
                     puls      cc
                     lbsr      DMA1Wait
@@ -989,12 +984,12 @@ WriteAsset2HD256    pshs      cc
 WriteAsset2HD128    pshs      cc
                     orcc      #IntMasks
                     lbsr      SetupAssetDMA1
-                    clr       >FM11_DMA1_COUNT_H
-                    lda       #$80
-                    sta       >FM11_DMA1_COUNT_L
+                    lda       #2
+                    sta       >FM11_DMA1_COUNT_H
+                    clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
-                    lda       #FM11_FDC_WRITESEC
+                    lda       #FM11_FDC_WRITESEC+FM11_FDC_WRITESEC0
                     sta       >FM11_FDC_CMD
                     puls      cc
                     lbsr      DMA1Wait

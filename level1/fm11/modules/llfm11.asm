@@ -337,12 +337,12 @@ Write2HD            ldx       V.LocalBuf,u
 Write2D256Diag      ldx       V.LocalBuf,u
                     clr       >FM11_DMA0_ADDR_H
                     stx       >FM11_DMA0_ADDR_M
-                    lda       #1
+                    lda       #4
                     sta       >FM11_DMA0_COUNT_H
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA0_MODE
-                    lda       #FM11_MFDC_WRITESEC
+                    lda       #FM11_MFDC_WRITESEC+$10
                     sta       >FM11_MFDC_CMD
                     lbsr      WaitDMA0
                     lbcs      W2D_DMANotDone
@@ -353,27 +353,28 @@ Write2D256Diag      ldx       V.LocalBuf,u
                     clrb
                     andcc     #^Carry
                     rts
-W2D_DMAErr          lbsr      InvalidateCylinder
+W2D_DMAErr          lbsr      AbortTransfer
                     ldb       #$01
                     orcc      #Carry
                     rts
-W2D_DMANotDone      lbsr      InvalidateCylinder
+W2D_DMANotDone      lbsr      AbortTransfer
                     ldb       #$02
                     orcc      #Carry
                     rts
-W2D_FDCErr          lbsr      InvalidateCylinder
-                    tfr       a,b
+W2D_FDCErr          pshs      a
+                    lbsr      AbortTransfer
+                    puls      b
                     orcc      #Carry
                     rts
 Write2HD128         ldx       V.LocalBuf,u
                     clr       >FM11_DMA1_ADDR_H
                     stx       >FM11_DMA1_ADDR_M
-                    clr       >FM11_DMA1_COUNT_H
-                    lda       #$80
-                    sta       >FM11_DMA1_COUNT_L
+                    lda       #2
+                    sta       >FM11_DMA1_COUNT_H
+                    clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
-                    lda       #FM11_FDC_WRITESEC
+                    lda       #FM11_FDC_WRITESEC+$10
                     sta       >FM11_FDC_CMD
                     lbsr      WaitDMA1
                     lbcs      W128_DMANotDone
@@ -384,16 +385,17 @@ Write2HD128         ldx       V.LocalBuf,u
                     clrb
                     andcc     #^Carry
                     rts
-W128_DMAErr         lbsr      InvalidateCylinder
+W128_DMAErr         lbsr      AbortTransfer
                     ldb       #$01                diagnostic: DMA error
                     orcc      #Carry
                     rts
-W128_DMANotDone     lbsr      InvalidateCylinder
+W128_DMANotDone     lbsr      AbortTransfer
                     ldb       #$02                diagnostic: DMA did not complete
                     orcc      #Carry
                     rts
-W128_FDCErr         lbsr      InvalidateCylinder
-                    tfr       a,b                 return raw FDC status to Cobbler
+W128_FDCErr         pshs      a
+                    lbsr      AbortTransfer
+                    puls      b                 return raw FDC status to Cobbler
                     orcc      #Carry
                     rts
 
@@ -534,12 +536,10 @@ LIPL_2D             sta       >FM11_MFDC_DRIVE
                     clr       >FM11_MFDC_SIDE
                     lda       #1
                     sta       >FM11_MFDC_SECTOR
-LIPL_2DLoop         lbsr      Write2D256Diag
-                    bcs       LIPL_Exit
-                    inc       V.LocalBuf,u
-                    inc       >FM11_MFDC_SECTOR
-                    dec       V.LocalCnt,u
-                    bne       LIPL_2DLoop
+                    lda       #4
+                    sta       V.RunCount,u
+                    lbsr      Write2D256Diag
+                    lbcs      LIPL_Exit
                     lbra      ss_ok
 
 LIPL_2HD            cmpa      #4
@@ -552,14 +552,8 @@ LIPL_2HD            cmpa      #4
                     clr       >FM11_FDC_SIDE
                     lda       #1
                     sta       >FM11_FDC_SECTOR
-LIPL_2HDLoop        lbsr      Write2HD128
-                    bcs       LIPL_Exit
-                    ldd       V.LocalBuf,u
-                    addd      #$0080
-                    std       V.LocalBuf,u
-                    inc       >FM11_FDC_SECTOR
-                    dec       V.LocalCnt,u
-                    bne       LIPL_2HDLoop
+                    lbsr      Write2HD128
+                    lbcs      LIPL_Exit
                     lbra      ss_ok
 LIPL_Exit           rts
 
@@ -589,20 +583,20 @@ LBT_2D              sta       >FM11_MFDC_DRIVE
                     clr       >FM11_MFDC_SIDE
                     lda       #5
                     sta       >FM11_MFDC_SECTOR
-LBT_2DLoop           lbsr      Write2D
-                    lbcs       LBT_Exit
-                    inc       V.LocalBuf,u
-                    inc       >FM11_MFDC_SECTOR
-                    lda       >FM11_MFDC_SECTOR
-                    cmpa      #17
-                    blo       LBT_2DNext
+                    lda       #12
+                    sta       V.RunCount,u
+                    lbsr      Write2D
+                    lbcs      LBT_Exit
                     lda       #1
-                    sta       >FM11_MFDC_SECTOR
-                    lda       >FM11_MFDC_SIDE
-                    eora      #1
                     sta       >FM11_MFDC_SIDE
-LBT_2DNext           dec       V.LocalCnt,u
-                    bne       LBT_2DLoop
+                    sta       >FM11_MFDC_SECTOR
+                    lda       V.LocalBuf,u
+                    adda      #12
+                    sta       V.LocalBuf,u
+                    lda       #5
+                    sta       V.RunCount,u
+                    lbsr      Write2D
+                    lbcs      LBT_Exit
                     lbra      ss_ok
 
 LBT_2HD             cmpa      #4
@@ -616,12 +610,10 @@ LBT_2HD             cmpa      #4
                     sta       >FM11_FDC_SIDE
                     lda       #1
                     sta       >FM11_FDC_SECTOR
-LBT_2HDLoop          lbsr      Write2HD
-                    bcs       LBT_Exit
-                    inc       V.LocalBuf,u
-                    inc       >FM11_FDC_SECTOR
-                    dec       V.LocalCnt,u
-                    bne       LBT_2HDLoop
+                    lda       #17
+                    sta       V.RunCount,u
+                    lbsr      Write2HD
+                    lbcs      LBT_Exit
                     lbra      ss_ok
 
 LBT_Exit             rts
@@ -829,8 +821,9 @@ WaitDMA0            pshs      x
                     bra       WaitDMA
 WaitDMA1            pshs      x
                     ldx       #FM11_DMA1_MODE
-WaitDMA             pshs      y
-                    ldy       #0
+WaitDMA             pshs      y,b
+                    ldb       #8
+WaitDMAOuter        ldy       #0
 WaitDMALoop         lda       ,x
                     bita      #FM11_DMA_ERROR
                     bne       WaitDMAFail
@@ -838,10 +831,12 @@ WaitDMALoop         lda       ,x
                     bne       WaitDMADone
                     leay      -1,y
                     bne       WaitDMALoop
+                    decb
+                    bne       WaitDMAOuter
 WaitDMAFail         orcc      #Carry
-                    puls      y,x,pc
+                    puls      b,y,x,pc
 WaitDMADone         andcc     #^Carry
-                    puls      y,x,pc
+                    puls      b,y,x,pc
 
                     emod
 eom                 equ       *
