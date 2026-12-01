@@ -17,7 +17,7 @@
 tylg                set       Prgrm+Objct
 atrv                set       ReEnt+rev
 rev                 set       $03
-edition             set       7
+edition             set       8
 
                     mod       eom,name,tylg,atrv,start,size
 
@@ -74,6 +74,12 @@ himem               rmb       2                   ; application high memory
 bufsize             rmb       2                   ; buffer size
 scrbuf              rmb       2                   ; screen buffer addr
 scrsize             rmb       2                   ; screen buffer size
+paintbuf            rmb       2                   ; last displayed screen
+paintrow            rmb       1
+paintend            rmb       1
+paintfirst          rmb       1
+paintlast           rmb       1
+paintcol            rmb       1
 membuf              rmb       2                   ; memory buffer addr
 memsize             rmb       2                   ; memory buffer size
 memstart            rmb       2                   ; memory start chunck
@@ -285,6 +291,8 @@ _init               clr       sgn_code,u
                     leax      buffer,u
                     stx       scrbuf,u
                     leax      d,x
+                    stx       paintbuf,u
+                    leax      d,x
                     stx       membuf,u            ; compute memory buffer
                     dec       height+1,u          ;
 
@@ -295,6 +303,7 @@ _init               clr       sgn_code,u
                     sty       himem,u
                     subd      #VAR_SIZE
                     subd      #STACK_SIZE
+                    subd      scrsize,u
                     subd      scrsize,u
                     std       bufsize,u           ; compute buffer size
 
@@ -1387,76 +1396,92 @@ _stack              set       8
 ; a start row
 ; b end row
 _render             pshs      a,b,x,y
-                    ldx       <scrbuf
-                    ldb       <width+1
-                    mul
-                    leax      d,x
-                    lda       1,s
-                    suba      ,s
-                    ldb       <width+1
-                    mul
-                    tfr       d,y
-                    lda       1,s
+                    sta       <paintrow
+                    stb       <paintend
+@row                lda       <paintrow
+                    cmpa      <paintend
+                    lbhs      @done
                     cmpa      <height+1
-                    bcs       @cont
-                    leay      -1,y
-@cont               lda       #stdout
+                    lbhi      @done
+                    ldb       <width+1
+                    mul
+                    ldx       <scrbuf
+                    leax      d,x
+                    ldy       <paintbuf
+                    leay      d,y
+                    lda       #$ff
+                    sta       <paintfirst
+                    clr       <paintlast
+                    clr       <paintcol
+                    ldb       <width+1
+* Never write the lower-right cell: native autowrap would scroll.
+                    lda       <paintrow
+                    cmpa      <height+1
+                    bne       @scan
+                    decb
+@scan               tstb
+                    beq       @scanned
+                    lda       ,x+
+                    cmpa      ,y
+                    beq       @same
+                    sta       ,y
+                    lda       <paintcol
+                    tst       <paintfirst
+                    bpl       @last
+                    sta       <paintfirst
+@last               sta       <paintlast
+@same               leay      1,y
+                    inc       <paintcol
+                    decb
+                    bra       @scan
+@scanned            tst       <paintfirst
+                    bmi       @next
+* Absolute cursor address followed by only the changed span. The
+* cached screen tracks spaces too, so deletions erase old text.
+                    lda       <paintfirst
+                    ldb       <paintrow
+                    lbsr      _gotoxy
+                    lda       <paintrow
+                    ldb       <width+1
+                    mul
+                    ldx       <scrbuf
+                    leax      d,x
+                    ldb       <paintfirst
+                    leax      b,x
+                    clra
+                    ldb       <paintlast
+                    subb      <paintfirst
+                    incb
+                    tfr       d,y
+                    lda       #stdout
                     os9       I$Write
                     lbcs      _abort
-                    puls      a,b,x,y,pc
+@next               inc       <paintrow
+                    lbra      @row
+@done               puls      a,b,x,y,pc
 
+* FM-11 uses an ANSI console, not the CoCo window line commands.
+* A scroll changes the desired screen, but the old physical image
+* remains valid for comparison.
+_renderdown         lbra      _renderdiff
+_renderup           lbra      _renderdiff
 
-_renderdown         pshs      a,b
-                    tst       termcap
-                    beq       @renderall
-                    tst       <renderall
-                    bne       @renderall
-                    lbsr      _curoff
-                    lbsr      _home
-                    lbsr      _delline
-                    ldd       <height
-                    decb
-                    lbsr      _gotoxy
-                    tfr       b,a
-                    incb
-                    incb
-                    lbsr      _scrdraw
-                    lbsr      _render
-                    puls      a,b,pc
-@renderall          lbsr      _renderall
-                    puls      a,b,pc
-
-_renderall          pshs      a,b
+* Prompts, help and other direct writes may have changed the screen.
+* Invalidate the shadow before a requested unconditional repaint.
+_renderall          pshs      a,b,x,y
+                    ldx       <paintbuf
+                    ldy       <scrsize
+@invalidate         clr       ,x+
+                    leay      -1,y
+                    bne       @invalidate
+                    puls      a,b,x,y
+_renderdiff         pshs      a,b
                     clr       <renderall
-                    lbsr      _curoff
-                    lbsr      _home
                     ldd       <height
                     incb
                     lbsr      _scrdraw
-                    ldd       <scrlines
-                    cmpd      <height
-                    bcs       @draw
-                    ldd       <height
-@draw               incb
-                    lbsr      _render
-                    lbsr      _clrlin
-                    puls      a,b,pc
-
-_renderup           pshs      a,b
-                    tst       termcap
-                    beq       @renderall
-                    tst       <renderall
-                    bne       @renderall
-                    lbsr      _curoff
-                    lbsr      _home
-                    lbsr      _insline
-                    ldd       #$0001
-                    lbsr      _scrdraw
                     lbsr      _render
                     puls      a,b,pc
-@renderall          lbsr      _renderall
-                    puls      a,b,pc
-
 
 
 ; find top string ptr for the current scrline
@@ -1617,7 +1642,6 @@ _input
 @input              lbsr      _setpos
 @locate             ldd       <cx
                     lbsr      _gotoxy
-                    lbsr      _curon
                     lda       #stdin
                     ldy       #1
                     leax      key,u
@@ -1810,17 +1834,17 @@ _pagedown           ldd       <scrline
                     addd      #1
                     cmpd      <scrline
                     bcs       _bottom
-                    lbsr      _renderall
+                    lbsr      _renderdiff
                     lbra      @end
 _pageup             ldd       <scrline
                     subd      <height
                     bcs       _top
                     std       <scrline
-                    lbsr      _renderall
+                    lbsr      _renderdiff
                     lbra      @end
 _top                ldd       #1
                     std       <scrline
-                    lbsr      _renderall
+                    lbsr      _renderdiff
                     lbra      @end
 _down               ldb       <tcx
                     stb       <cx
@@ -1839,7 +1863,7 @@ _down               ldb       <tcx
 _bottom             ldd       <scrlines
                     subd      <height
                     std       <scrline
-                    lbsr      _renderall
+                    lbsr      _renderdiff
                     lbra      @end
 _godown             clra
                     ldb       <cy
@@ -2008,26 +2032,20 @@ _renderdel          pshs      a,b
                     tst       <renderall
                     bne       @renderall
                     cmpa      <height+1
-                    blo       @aLower
+                    bls       @aLower
                     lda       <height+1
-                    deca
 @aLower             cmpb      <height+1
                     bls       @bLower
                     ldb       <height+1
                     incb
-@bLower
-                    lbsr      _curoff
-                    pshs      a,b
-                    tfr       a,b
-                    clra
-                    lbsr      _gotoxy
-                    puls      a,b
+@bLower             pshs      b
+                    cmpa      ,s+
+                    bhs       @done
                     lbsr      _scrdraw
                     lbsr      _render
+@done               puls      a,b,pc
+@renderall          lbsr      _renderdiff
                     puls      a,b,pc
-@renderall          lbsr      _renderall
-                    puls      a,b,pc
-
 
 
 __cntlines          pshs      a,b,x,y
@@ -2263,7 +2281,6 @@ _dohome             ldd       <topptr
 @same               clr       <cx
                     clr       <tcx
                     lbsr      _setpos
-                    lbsr      _renderall
                     rts
 
 _doend              lbsr      brkpnt
@@ -2281,7 +2298,6 @@ _doend              lbsr      brkpnt
                     stb       <cx
                     stb       <tcx
                     lbsr      _setpos
-                    lbsr      _renderall
                     rts
 
 
