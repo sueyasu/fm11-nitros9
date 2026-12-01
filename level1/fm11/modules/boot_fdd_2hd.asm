@@ -163,15 +163,16 @@ SetupDMA1           tfr       x,d
 
 DMA1Wait            ldx       #$FFFF
 DMA1WaitLoop        lda       >FM11_DMA1_MODE
-                    bita      #FM11_DMA_ERROR
-                    bne       DMA1WaitError
                     bita      #FM11_DMA_DONE
                     bne       DMA1WaitDone
                     leax      -1,x
                     bne       DMA1WaitLoop
 DMA1WaitError       orcc      #Carry
                     rts
-DMA1WaitDone        andcc     #^Carry
+DMA1WaitDone        lda       >FM11_DMA1_COUNT_H
+                    ora       >FM11_DMA1_COUNT_L
+                    bne       DMA1WaitError
+                    andcc     #^Carry
                     rts
 
 HWSectorError       orcc      #Carry

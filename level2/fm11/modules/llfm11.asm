@@ -343,8 +343,6 @@ DMA0Wait            pshs      x,b
                     ldb       #8
 DMA0WaitOuter       ldx       #PIOTimeout
 DMA0WaitLoop        lda       >FM11_DMA0_MODE
-                    bita      #FM11_DMA_ERROR
-                    lbne       DMA0WaitError
                     bita      #FM11_DMA_DONE
                     lbne       DMA0WaitDone
                     leax      -1,x
@@ -355,7 +353,10 @@ DMA0WaitLoop        lda       >FM11_DMA0_MODE
 DMA0WaitError       puls      b,x
                     orcc      #Carry
                     rts
-DMA0WaitDone        puls      b,x
+DMA0WaitDone        lda       >FM11_DMA0_COUNT_H
+                    ora       >FM11_DMA0_COUNT_L
+                    bne       DMA0WaitError
+                    puls      b,x
                     andcc     #^Carry
                     rts
 
@@ -363,8 +364,6 @@ DMA1Wait            pshs      x,b
                     ldb       #8
 DMA1WaitOuter       ldx       #PIOTimeout
 DMA1WaitLoop        lda       >FM11_DMA1_MODE
-                    bita      #FM11_DMA_ERROR
-                    lbne       DMA1WaitError
                     bita      #FM11_DMA_DONE
                     lbne       DMA1WaitDone
                     leax      -1,x
@@ -375,7 +374,10 @@ DMA1WaitLoop        lda       >FM11_DMA1_MODE
 DMA1WaitError       puls      b,x
                     orcc      #Carry
                     rts
-DMA1WaitDone        puls      b,x
+DMA1WaitDone        lda       >FM11_DMA1_COUNT_H
+                    ora       >FM11_DMA1_COUNT_L
+                    bne       DMA1WaitError
+                    puls      b,x
                     andcc     #^Carry
                     rts
 

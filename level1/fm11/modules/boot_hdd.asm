@@ -81,10 +81,11 @@ HWRead              pshs      b
                     lbsr      WaitResult
                     bcs       HWR_Bad
                     lda       >FM11_DMA2_MODE
-                    bita      #FM11_DMA_ERROR
-                    bne       HWR_Bad
                     bita      #FM11_DMA_DONE
                     beq       HWR_Bad
+                    lda       >FM11_DMA2_COUNT_H
+                    ora       >FM11_DMA2_COUNT_L
+                    bne       HWR_Bad
                     ldx       blockloc,u
                     clrb
                     andcc     #^Carry

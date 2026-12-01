@@ -162,15 +162,16 @@ SetupDMA0           tfr       x,d
 
 DMA0Wait            ldx       #$FFFF
 DMA0WaitLoop        lda       >FM11_DMA0_MODE
-                    bita      #FM11_DMA_ERROR
-                    bne       DMA0WaitError
                     bita      #FM11_DMA_DONE
                     bne       DMA0WaitDone
                     leax      -1,x
                     bne       DMA0WaitLoop
 DMA0WaitError       orcc      #Carry
                     rts
-DMA0WaitDone        andcc     #^Carry
+DMA0WaitDone        lda       >FM11_DMA0_COUNT_H
+                    ora       >FM11_DMA0_COUNT_L
+                    bne       DMA0WaitError
+                    andcc     #^Carry
                     rts
 
 HWSectorError       orcc      #Carry

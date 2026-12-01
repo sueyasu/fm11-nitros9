@@ -211,10 +211,11 @@ ReadSector          lbsr      CheckSector
                     lbsr      WaitResult
                     bcs       RS_Error
                     lda       >FM11_DMA2_MODE
-                    bita      #FM11_DMA_ERROR
-                    bne       RS_Error
                     bita      #FM11_DMA_DONE
                     beq       RS_Error
+                    lda       >FM11_DMA2_COUNT_H
+                    ora       >FM11_DMA2_COUNT_L
+                    bne       RS_Error
                     clrb
                     andcc     #^Carry
 RS_Exit             rts
@@ -236,10 +237,11 @@ WriteSector         lbsr      CheckSector
                     lbsr      WaitResult
                     bcs       WS_Error
                     lda       >FM11_DMA2_MODE
-                    bita      #FM11_DMA_ERROR
-                    bne       WS_Error
                     bita      #FM11_DMA_DONE
                     beq       WS_Error
+                    lda       >FM11_DMA2_COUNT_H
+                    ora       >FM11_DMA2_COUNT_L
+                    bne       WS_Error
                     clrb
                     andcc     #^Carry
 WS_Exit             rts

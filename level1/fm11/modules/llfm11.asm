@@ -825,8 +825,6 @@ WaitDMA             pshs      y,b
                     ldb       #8
 WaitDMAOuter        ldy       #0
 WaitDMALoop         lda       ,x
-                    bita      #FM11_DMA_ERROR
-                    bne       WaitDMAFail
                     bita      #FM11_DMA_DONE
                     bne       WaitDMADone
                     leay      -1,y
@@ -835,7 +833,15 @@ WaitDMALoop         lda       ,x
                     bne       WaitDMAOuter
 WaitDMAFail         orcc      #Carry
                     puls      b,y,x,pc
-WaitDMADone         andcc     #^Carry
+WaitDMADone         cmpx      #FM11_DMA0_MODE
+                    bne       WaitDMA1Count
+                    ldx       #FM11_DMA0_COUNT_H
+                    bra       WaitDMACount
+WaitDMA1Count       ldx       #FM11_DMA1_COUNT_H
+WaitDMACount        lda       ,x
+                    ora       1,x
+                    bne       WaitDMAFail
+                    andcc     #^Carry
                     puls      b,y,x,pc
 
                     emod

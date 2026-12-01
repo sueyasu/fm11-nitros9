@@ -75,10 +75,11 @@ nextsec             clr       >FM11_DMA2_ADDR_H
                     bsr       waitresult
                     bcs       fail
                     lda       >FM11_DMA2_MODE
-                    bita      #FM11_DMA_ERROR
-                    bne       fail
                     bita      #FM11_DMA_DONE
                     beq       fail
+                    lda       >FM11_DMA2_COUNT_H
+                    ora       >FM11_DMA2_COUNT_L
+                    bne       fail
 
                     inc       sector
                     leax      $0100,x
