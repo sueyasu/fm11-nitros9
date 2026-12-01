@@ -11,9 +11,9 @@ Requires the later 20-KiB FM-11AD2/BS-family sub-ROM and both
 128-KiB Kanji ROMs. The first-level sample contains six characters;
 the second-level sample contains JIS78 48-ku, 1-5-ten.
 
-Build the Level 1 **2HD** image (the diagnostic is included in the extended command set):
+KanjiTest is built as a diagnostic module but is not included in standard Level 1 images. To include it explicitly, build a Level 1 **2HD** image:
 ```sh
-scripts/fm11/build-images.sh 1 6809 2hd
+FM11_INCLUDE_KANJITEST=1 scripts/fm11/build-images.sh 1 6809 2hd
 ```
 On a 2D image, space constraints may select the core commands only;
 in that case copy the compiled `build/.../kanjitest` OS-9 module
@@ -22,8 +22,7 @@ Then at the LOCAL FM-11 console:
 ```
 OS9: kanjitest
 ```
-Run the emulator with `--trace-kanji` and confirm both the
-displayed glyphs and ROM-access counts. A serial /T1 console is
+Confirm that both sets of glyphs are displayed correctly. A serial /T1 console is
 not a substitute for the local CRT.
 
 The command $37 parameter was verified against the provided original
@@ -35,11 +34,8 @@ as single-byte characters; the Kanji ROM ports are never accessed.
 KanjiTest now sends $FF to enable and $00 to disable; the auxiliary
 parameter bytes at $9F84/$9F85 are cleared.
 
-The ROM handler logic has been statically analyzed, but glyph output
-through the running emulator and the specific supplied ROM still
-requires local verification. Confirm `--trace-kanji` increments when
-running KanjiTest; if not, inspect the actual sub-ROM's $37 handler
-and its text-mode configuration before introducing further guesses.
+If glyph output is incorrect, inspect the actual sub-ROM's $37 handler
+and its text-mode configuration.
 
 ROM revision reference:
 https://haserin09.la.coocan.jp/fm1116rom.html
@@ -60,7 +56,5 @@ still fetches and rasterizes the character. The test leaves both
 layers enabled on return. A display reset restores normal firmware
 defaults.
 
-If glyphs remain invisible, use the SDL software renderer with
-`--trace-kanji --diagnostics` and record **leftReads/rightReads**,
-**VRAM_nonzero**, and **FDA0** while KanjiTest is running. This
-distinguishes glyph ROM reads, VRAM writes, and visibility gating.
+If glyphs remain invisible, check the selected display ROM and Kanji ROMs,
+Shift-JIS mode, and the graphics output gate ($FDA0).

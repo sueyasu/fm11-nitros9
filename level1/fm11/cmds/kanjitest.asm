@@ -131,7 +131,7 @@ Samples             fcc       /Level 1: /
                     fcb       $98,$9F,$98,$A0,$98,$A1,$98,$A2,$98,$A3
                     fcb       $0D,$0A,0
 
-Footer              fcc       /Done. Check on-screen glyphs and --trace-kanji./
+Footer              fcc       /Done. Check on-screen glyphs./
                     fcb       C$CR,C$LF
 FooterEnd           equ       *
                     emod
