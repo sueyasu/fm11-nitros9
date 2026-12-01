@@ -1071,7 +1071,11 @@ g.loop              lda       ,u+       ; get a character
                     blo       g.done    ; yes, we're done this stint
                     tst       1,s       ; get uppercase conversion flag
                     beq       g.loop1   ; don't convert
+                  IFNE      fm11
+                    lbsr      ForceUppercase ; do a lower-uppercase conversion, if necessary
+                  ELSE
                     bsr       ForceUppercase ; do a lower-uppercase conversion, if necessary
+                  ENDC
                     sta       -1,u      ; save again
 g.loop1             incb                ; done one more character
                     cmpb      ,s        ; done as many as we can?
@@ -1087,7 +1091,11 @@ g.done              leas      1,s       ; kill max. count of characters to use
                     leau      b,u       ; go up B characters in U, too
                     stu       5,s       ; save old U, too
                     puls      b,x,y,u   ; restore registers
+                  IFNE      fm11
                     lbra      CheckWriteComplete ; do end-buffer checks and continue
+                  ELSE
+                    bra       CheckWriteComplete ; do end-buffer checks and continue
+                  ENDC
 
 no.wptr             puls      b,x,y,u   ; restore all registers
                   ENDC
@@ -1116,12 +1124,12 @@ HandleLineFeed      cmpa      #C$LF     ; is it a Line feed?
                     lda       #C$CR     ; get code for carriage return
                     ldb       PD.ALF,y  ; auto Line feed?
                     bne       WriteCharacter ; yes, go print carriage return first
-                    lbsr      WriteCharacterPaged ; print carriage return
+                    bsr       WriteCharacterPaged ; print carriage return
                     bcs       HandleWriteError ; if error, go wait for device
                     lda       #C$LF     ; now, print the line feed
 
 * Write character to device (call driver)
-WriteCharacter      lbsr      WriteCharacterPaged ; go write it to device
+WriteCharacter      bsr       WriteCharacterPaged ; go write it to device
                     bcs       HandleWriteError ; if error, go wait for device
                     ldb       #1        ; bump up # chars we have written
                     abx                 ; add b to x for indexed byte advance
@@ -1150,66 +1158,6 @@ HandleWriteError    leas      2,s       ; purge stack
                     pshs      b,cc      ; preserve registers
                     bsr       SaveWriteCount ; wait for device
                     puls      pc,b,cc   ; restore & return
-
-                  IFNE      fm11
-* Private extension negotiated by exact driver name and entry signature.
-* Input X=total written, Y=path descriptor, U=system write buffer.
-* Output B=bytes consumed or zero; carry/B report a driver error.
-FM11WriteRun        pshs      x,y,u
-                    ldx       PD.DEV,y
-                    ldu       V$DRIV,x
-                    ldd       M$Name,u
-                    leau      d,u
-                    ldd       ,u
-                    cmpd      #"fm
-                    bne       FM11NoRun
-                    ldd       2,u
-                    cmpd      #"11
-                    bne       FM11NoRun
-                    ldd       4,u
-                    cmpd      #"co
-                    bne       FM11NoRun
-                    ldd       6,u
-                    cmpd      #"ns
-                    bne       FM11NoRun
-                    ldd       8,u
-                    cmpd      #"ol
-                    bne       FM11NoRun
-                    lda       10,u
-                    cmpa      #$E5
-                    bne       FM11NoRun
-                  IFGT      Level-1
-                    lda       11,u
-                    cmpa      #4
-                    blo       FM11NoRun
-                    ldy       V$DRIVEX,x
-                  ELSE
-                    lda       11,u
-                    cmpa      #15
-                    blo       FM11NoRun
-                    ldy       V$DRIV,x
-                    ldd       M$EXEC,y
-                    leay      d,y
-                  ENDC
-                    ldd       21,y
-                    cmpd      #"FM
-                    bne       FM11NoRun
-                    ldd       23,y
-                    cmpd      #"11
-                    bne       FM11NoRun
-                    ldd       25,y
-                    cmpd      #"B1
-                    bne       FM11NoRun
-                    ldu       V$STAT,x
-                    clr       V.WAKE,u
-                    ldx       4,s
-                    tfr       x,d
-                    negb                ; bytes to end of 256-byte SCF page
-                    jsr       18,y
-                    puls      x,y,u,pc
-FM11NoRun           clrb
-                    puls      x,y,u,pc
-                  ENDC
 
 * Check for end of page (part of send char to driver)
 WriteCharacterPaged pshs      u,y,x,a   ; preserve registers
@@ -1642,6 +1590,67 @@ do.grf              sts       >WGlobal+G.GrfStk ; stack pointer for GrfDrv
                   ENDC
                     jmp       [>D.Flip1] ; flip to grfdrv and execute it
                   ENDC
+
+                  IFNE      fm11
+* Private extension negotiated by exact driver name and entry signature.
+* Input X=total written, Y=path descriptor, U=system write buffer.
+* Output B=bytes consumed or zero; carry/B report a driver error.
+FM11WriteRun        pshs      x,y,u
+                    ldx       PD.DEV,y
+                    ldu       V$DRIV,x
+                    ldd       M$Name,u
+                    leau      d,u
+                    ldd       ,u
+                    cmpd      #"fm
+                    bne       FM11NoRun
+                    ldd       2,u
+                    cmpd      #"11
+                    bne       FM11NoRun
+                    ldd       4,u
+                    cmpd      #"co
+                    bne       FM11NoRun
+                    ldd       6,u
+                    cmpd      #"ns
+                    bne       FM11NoRun
+                    ldd       8,u
+                    cmpd      #"ol
+                    bne       FM11NoRun
+                    lda       10,u
+                    cmpa      #$E5
+                    bne       FM11NoRun
+                  IFGT      Level-1
+                    lda       11,u
+                    cmpa      #4
+                    blo       FM11NoRun
+                    ldy       V$DRIVEX,x
+                  ELSE
+                    lda       11,u
+                    cmpa      #15
+                    blo       FM11NoRun
+                    ldy       V$DRIV,x
+                    ldd       M$EXEC,y
+                    leay      d,y
+                  ENDC
+                    ldd       21,y
+                    cmpd      #"FM
+                    bne       FM11NoRun
+                    ldd       23,y
+                    cmpd      #"11
+                    bne       FM11NoRun
+                    ldd       25,y
+                    cmpd      #"B1
+                    bne       FM11NoRun
+                    ldu       V$STAT,x
+                    clr       V.WAKE,u
+                    ldx       4,s
+                    tfr       x,d
+                    negb                ; bytes to end of 256-byte SCF page
+                    jsr       18,y
+                    puls      x,y,u,pc
+FM11NoRun           clrb
+                    puls      x,y,u,pc
+                  ENDC
+
 
                     emod      ;         end the OS-9 module body
 eom                 equ       *         ; define constant eom
