@@ -2,12 +2,13 @@
 ;;;
 ;;; Binary word to ASCII string conversion.
 ;;;
-;;; Entry:  D = The binary value to convert.
-;;;         X = The address of the buffer that holds a 16-bit number.
+;;; Entry:   D = The binary value to convert.
+;;;          X = The address of a 17-byte buffer for 16 binary digits
+;;;              and a null terminator.
 ;;;
 ;;; Exit:  None.
 ;;;
-;;; All registers (except CC) are preserved.
+;;; Preserves: all registers except CC.
 
                     section   .text
 

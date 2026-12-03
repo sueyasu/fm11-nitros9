@@ -12,6 +12,7 @@
 
                     ifp1
                     use       defsfile
+                    use       readdir.d ; include shared definitions or implementation
                     use       rfm.d
                     use       drivewire.d
                     endc
@@ -19,7 +20,7 @@
 tylg                set       FlMgr+Objct
 atrv                set       ReEnt+rev
 rev                 set       0
-edition             equ       1
+edition             equ       2
 
                     mod       eom,RFMName,tylg,atrv,RFMEnt,size
 
@@ -565,17 +566,40 @@ TransferPacket      orcc      #IntMasks           ; own the wire through the rep
                     ldx       PD.BUF,x
                     ldy       ,s
                     lbsr      Send
-                    lbra      TransferCommit
-TransferRead        leas      -2,s                ; returned count
+* Keep the wire until WRITE/WRITLN's completion status is consumed.
+                    leas      -1,s
                     leax      ,s
-                    ldy       #2
+                    ldy       #1
+                    lbsr      Receive
+                    bcs       TransferWriteError
+                    ldb       ,s
+                    leas      1,s
+                    tstb
+                    lbne      TransferChunkError
+                    lbra      TransferCommit
+TransferWriteError  leas      1,s
+                    lbra      TransferChunkError
+TransferRead        leas      -3,s                ; status and returned count
+                    leax      ,s
+                    ldy       #3
                     lbsr      Receive
                     lbcs      TransferCountError
-                    ldd       ,s
-                    cmpd      2,s
+                    tst       ,s
+                    beq       TransferReadCount
+                    ldd       1,s
+                    lbne      TransferBadCount    ; error replies cannot carry data
+                    ldb       ,s
+                    cmpb      #E$EOF
+                    beq       TransferReadEOF
+                    leas      3,s
+                    lbra      TransferChunkError
+TransferReadEOF     leas      3,s
+                    lbra      TransferEOF
+TransferReadCount   ldd       1,s
+                    cmpd      3,s
                     lbhi      TransferBadCount
-                    std       2,s
-                    leas      2,s
+                    std       3,s
+                    leas      3,s
                     cmpd      #0
                     lbeq      TransferEOF
                     tfr       d,y
@@ -625,7 +649,7 @@ TransferCommit      lda       T.CC+2,s           ; release wire between chunks
                     lbmi      TransferOK
                     lbra      TransferNext
 TransferBadCount    ldb       #E$Read
-TransferCountError  leas      2,s
+TransferCountError  leas      3,s
 TransferChunkError  leas      2,s
                     bra       TransferError
 TransferEOF         leas      2,s
@@ -698,6 +722,8 @@ getstt              pshs      cc
                     lbra      BusReturn
 GetStatus           ldb       R$B,u
                     lbeq      StatusOptions
+                    cmpb      #SS.ReadDir ; compare B with #SS.ReadDir
+                    lbeq      StatusReadDir ; branch when equal or zero StatusReadDir
                     cmpb      #SS.Ready
                     beq       StatusReady
                     cmpb      #SS.EOF
@@ -814,6 +840,43 @@ StatusCopy          ldu       R$X,u
                     clrb
 StatusBytesDone     leas      2,s
                     puls      x,y,u,pc
+
+* Ready handshake prevents sending a size payload to an older server.
+* All wire bytes arrive before ToCaller can enable interrupts.
+StatusReadDir       ldx       R$Y,u     ; load X from R$Y,u
+                    cmpx      #RD.NameSize ; compare X with #RD.NameSize
+                    beq       ReadDirStart ; branch when equal or zero ReadDirStart
+                    cmpx      #RD.Size  ; compare X with #RD.Size
+                    lbne      StatusBadSize ; branch when unequal or nonzero StatusBadSize
+ReadDirStart        lda       PD.PD,y   ; load A from PD.PD,y
+                    lbsr      sendgstt  ; call helper sendgstt
+                    pshs      x,y,u     ; preserve x,y,u on stack
+                    pshs      x                   requested count; StatusReceive frame
+                    lbsr      ReadDirReply ; call helper ReadDirReply
+                    bcc       ReadDirCount ; branch with carry clear ReadDirCount
+                    cmpb      #E$Read   ; compare B with #E$Read
+                    bne       ReadDirDone ; branch when unequal or nonzero ReadDirDone
+                    ldb       #E$UnkSvc ; load B from #E$UnkSvc
+                    bra       ReadDirDone ; continue unconditionally ReadDirDone
+ReadDirCount        leax      ,s        ; point X at ,s
+                    ldy       #2        ; load Y from #2
+                    lbsr      Send      ; call helper Send
+                    lbsr      ReadDirReply ; call helper ReadDirReply
+                    bcs       ReadDirDone ; branch on carry or error ReadDirDone
+                    ldy       ,s        ; load Y from ,s
+                    lbra      StatusReceive ; continue unconditionally StatusReceive
+ReadDirDone         orcc      #1        ; set selected CC bits with #1
+                    lbra      StatusBytesDone ; continue unconditionally StatusBytesDone
+ReadDirReply        leas      -1,s      ; point S at -1,s
+                    leax      ,s        ; point X at ,s
+                    ldy       #1        ; load Y from #1
+                    lbsr      Receive   ; call helper Receive
+                    bcs       ReadDirReturn ; branch on carry or error ReadDirReturn
+                    ldb       ,s        ; load B from ,s
+                    beq       ReadDirReturn ; branch when equal or zero ReadDirReturn
+                    orcc      #1        ; set selected CC bits with #1
+ReadDirReturn       leas      1,s       ; point S at 1,s
+                    rts                 ; return to caller
 
 * Unimplemented setters fail before sending anything to the server. The old
 * two-byte request omitted path and status and could desynchronize the stream.

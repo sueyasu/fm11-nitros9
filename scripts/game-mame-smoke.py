@@ -54,10 +54,13 @@ def main():
     disk = output / 'test.dsk'
     shutil.copyfile(args.disk, disk)
     command = [args.mame, machine, '-rompath', str(args.rompath.resolve())]
+    # -verifyroms audits every alternative controller BIOS, including ones this
+    # test never selects. Keep the diagnostic, but let the real launch below
+    # enforce its required ROMs (and retain check=True on that subprocess).
     with (output / 'rom-audit.log').open('w') as log:
-        subprocess.run(command + ['-verifyroms'], stdout=log, stderr=subprocess.STDOUT, check=True)
+        subprocess.run(command + ['-verifyroms'], stdout=log, stderr=subprocess.STDOUT, check=False)
         subprocess.run([args.mame, 'coco_fdc', '-rompath', str(args.rompath.resolve()), '-verifyroms'],
-                       stdout=log, stderr=subprocess.STDOUT, check=True)
+                       stdout=log, stderr=subprocess.STDOUT, check=False)
     # These are the Level 2 OS-9 D.PrcDBT, P$PModul, P$DATImg and M$Name
     # layouts from defs/os9.d. Read system memory through task 0's GIME map,
     # then read each primary module through that process's saved DAT image.
@@ -185,9 +188,10 @@ end)
         lua += '\n' + args.replay.read_text()
     (output / 'boot.lua').write_text(lua)
     (output / 'passed.txt').unlink(missing_ok=True)
+    # The game recipes build 40-track disks; an 80-track QD drive missteps.
     command += ['-cfg_directory', 'cfg', '-nvram_directory', 'nvram', '-snapshot_directory', 'snap',
                 '-skip_gameinfo', '-sound', 'none', '-video', 'soft', '-window', '-nothrottle',
-                '-ram', args.ram, '-ext', 'fdc,bios=v11', '-ext:fdc:wd17xx:0', '525qd',
+                '-ram', args.ram, '-ext', 'fdc,bios=v11', '-ext:fdc:wd17xx:0', '525dd',
                 '-flop1', str(disk), '-autoboot_delay', '3', '-autoboot_script', 'boot.lua',
                 '-seconds_to_run', str(args.seconds)]
     if args.disk2:

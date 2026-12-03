@@ -1941,14 +1941,14 @@ ex@                 clrb
                   IFGT    Level-1
 ;;; SS.FntLoadF
 ;;;
-;;; Load a font from a file.  File should be full path.
-;;; Don't load module into memory, just read directly from file.
+;;; Load a font from a file.  File should be full path. Don't load module into
+;;; memory, just read directly from file.
 ;;;
 ;;; Entry: R$X = pointer to font name
 ;;;        R$Y = font set 0 or 1
 ;;;
-;;; Exit:  B = non-zero error code
-;;;       CC = carry flag clear to indicate success
+;;; Exit:    B = non-zero error code
+;;;         CC = carry flag clear to indicate success
 
 SSFntLoadF          ldy       R$Y,x
                     beq       font0@
@@ -2035,17 +2035,16 @@ quit@               rts
 ;;; Rd2B2Mem
 ;;; Read 2 bytes to addr
 ;;;
-;;; Entry:  A = path #
-;;;         X = memory address to read to
+;;; Entry:   A = path #
+;;;          X = memory address to read to
 ;;;
-;;; Exit:   B = a non-zero error code (F$MapBlk)
-;;;        CC = carry flag clear=success set=error
+;;; Exit:    B = a non-zero error code (F$MapBlk)
+;;;         CC = carry flag clear=success set=error
 ;;;
-;;; I$Read reads data into the current process in D.Proc
-;;; To use I$Read for the system, assign system to D.Proc
-;;; Call I$Read, then change the processes back
-;;; Make sure to mask interrupts so processes don't switch while
-;;; the change is happening
+;;; I$Read reads data into the current process in D.Proc To use I$Read for the
+;;; system, assign system to D.Proc Call I$Read, then change the processes back
+;;; Make sure to mask interrupts so processes don't switch while the change is
+;;; happening
 ;;;
 Rd2B2Mem            pshs      cc        ; push cc and mask interrupts
                     orcc      #IntMasks

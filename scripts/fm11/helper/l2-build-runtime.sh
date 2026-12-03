@@ -100,7 +100,7 @@ build_one() {
     build "$ROOT/level2/modules/clock.asm"       clock
     build "$ROOT/level1/modules/clock2_soft.asm" clock2_soft
     build "$ROOT/level1/modules/sysgo.asm"       sysgo -DDD=1
-    build "$ROOT/level2/modules/rbf.asm"          rbf
+    build "$ROOT/level1/modules/rbf.asm"          rbf
     build "$ROOT/level1/cmds/shell_21.asm"       shell
     build "$ROOT/level1/cmds/dir.asm"            dir
     build "$ROOT/level1/cmds/sleep.asm"          sleep

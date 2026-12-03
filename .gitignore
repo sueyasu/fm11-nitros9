@@ -47,3 +47,5 @@ recipes/coco3/games/.build/
 /level2/fm11/build-core-*/
 /build-*.log
 
+# Python validation bytecode
+__pycache__/
