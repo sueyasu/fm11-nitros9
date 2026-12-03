@@ -40,7 +40,7 @@ NOS9VER=${NOS9VER:-0}
 NOS9MAJ=${NOS9MAJ:-0}
 NOS9MIN=${NOS9MIN:-0}
 
-AS_COMMON="lwasm --no-warn=ifp1 $LWCPU --format=os9 --pragma=pcaspcr,nosymbolcase,condundefzero,undefextern,dollarnotlocal,noforwardrefmax --includedir=$OUT --includedir=$ROOT/defs --includedir=$FM --includedir=$ROOT/level1/modules --includedir=$ROOT/level1/modules/kernel -Dfm11=1 -DH6309=$H6309 -DNOS9VER=$NOS9VER -DNOS9MAJ=$NOS9MAJ -DNOS9MIN=$NOS9MIN"
+AS_COMMON="lwasm --no-warn=ifp1 $LWCPU --format=os9 --pragma=pcaspcr,nosymbolcase,condundefzero,undefextern,dollarnotlocal,noforwardrefmax --includedir=$OUT --includedir=$ROOT/defs --includedir=$FM --includedir=$ROOT/level1/modules --includedir=$ROOT/level1/modules/kernel --includedir=$ROOT/level1/cmds -Dfm11=1 -DH6309=$H6309 -DNOS9VER=$NOS9VER -DNOS9MAJ=$NOS9MAJ -DNOS9MIN=$NOS9MIN"
 AS_RAW="lwasm --no-warn=ifp1 $LWCPU --format=raw --pragma=pcaspcr,nosymbolcase,condundefzero,undefextern,dollarnotlocal,noforwardrefmax"
 
 printf '                    fcc       !FM-11 L1 v39 %s!\n' "$CPU_LABEL" > "$OUT/buildinfo"
