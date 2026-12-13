@@ -119,6 +119,7 @@ build_media() {
         "$FM/bootlists/bootlist.2d" "$FM/bootlists/bootlist.2hd")
     do
         os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
+        os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null
     done
     for list in \
         bootlist.2d bootlist.2hd bootlist.hd \
@@ -147,6 +148,7 @@ build_media() {
             continue
         fi
         os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
+        os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null
     done
 
     # Additional HDD descriptors are loadable, not resident in OS9Boot.
@@ -154,6 +156,7 @@ build_media() {
         for unit in 1 2 3; do
             module="h${unit}_${model}_fm11"
             os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
+            os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null
         done
     done
 

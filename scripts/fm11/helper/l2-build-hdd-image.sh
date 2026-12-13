@@ -213,6 +213,7 @@ build_model() {
         for unit in 0 1 2 3; do
             module="h${unit}_${model}_fm11"
             os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
+            os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null
         done
     done
 
