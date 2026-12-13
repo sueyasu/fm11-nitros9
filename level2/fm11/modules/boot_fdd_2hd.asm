@@ -1,7 +1,7 @@
 ********************************************************************
 * Boot - FM-11 Level 2 2HD floppy boot module
 *
-* Loads OS9Boot from a 2HD RBF floppy in standard-FDC drive 0.
+* Loads OS9Boot from a 2HD RBF floppy in DIP-selected standard-FDC drive.
 * Cylinder 0 is reserved for the ROM IPL and REL/Boot/Krn image.
 * RBF logical LSN0 therefore begins at physical T1/H0/S1.
 ********************************************************************
@@ -34,6 +34,7 @@ LSN0Ptr             rmb       2
 ddtks               rmb       1
 ddfmt               rmb       1
 CurCylinder         rmb       1                   $FF = unknown physical position
+BootUnit            rmb       1
 size                equ       .
 
 name                fcs       /Boot/
@@ -46,7 +47,11 @@ FM11BootSeek        equ       1                   check all HWRead failures
 HWInit              lda       >FM11_DMA1_MODE
                     anda      #^FM11_DMA_ENABLE
                     sta       >FM11_DMA1_MODE
-                    clr       >FM11_FDC_DRIVE
+                    lda       >$FD23
+                    coma
+                    anda      #3
+                    sta       BootUnit,u
+                    sta       >FM11_FDC_DRIVE
                     lda       #$FF
                     sta       CurCylinder,u
                     clrb
@@ -84,7 +89,6 @@ HWGotSide           stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR
-                    clr       >FM11_FDC_DRIVE
 
                     pshs      cc
                     orcc      #IntMasks
@@ -176,7 +180,8 @@ HWSectorError       orcc      #Carry
 ********************************************************************
 HWSeek              pshs      a,x
                     clr       >FM11_DMA1_MODE
-                    clr       >FM11_FDC_DRIVE
+                    lda       BootUnit,u
+                    sta       >FM11_FDC_DRIVE
                     bsr       HWWaitFDC
                     bcs       HWSeekFail
                     lda       CurCylinder,u

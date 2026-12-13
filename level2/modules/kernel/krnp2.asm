@@ -243,6 +243,10 @@ blkdone@            clrb                ; 256 blocks (B = 0 is how the CoCo 2 MB
                   ENDC
 *]]] Wildbits PORT
 * Change to default directory
+                  IFNE    fm11
+                    lbsr      FM11BindDD
+                    lbcs      Krnp2ControlDcrash
+                  ENDC
 Krnp2InitModule     ldu       <D.Init   ; get init module pointer
                     ldd       SysStr,u  ; get pointer to system device name (usually '/DD')
                     beq       Krnp2InitModule2 ; don't exist, open std device
@@ -304,6 +308,7 @@ Krnp2LetTakeOver    os9       F$NProc   ; let it take over
 Krnp2Target         fcs       /krnp3/
                   IFNE    fm11
 FM11TrmpName        fcs       /FM11Trmp/
+                    use       bootdd.asm
                   ENDC
 
 Krnp2ControlDcrash  jmp       <D.Crash  ; transfer control to <D.Crash

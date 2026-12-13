@@ -1,8 +1,9 @@
 ********************************************************************
 * llfm11 - FM-11 Level 2 low-level floppy driver for RBSuper
 *
-* PD.DRV 0/1: 2D MiniFDC + DMA0
-* PD.DRV 2/3: 2HD standard FDC + DMA1
+* PD.DRV 0,1,8,9: 2D MiniFDC + DMA0
+* PD.DRV 2,3,10,11: 2HD standard FDC + DMA1
+* Normalize to physical indices 0..3 (2D), 4..7 (2HD).
 *
 * RBSuper buffer pointers are Level 2 logical addresses, so every DMA transfer
 * translates V.LocalBuf through the active FM-11 4 KiB MMR before programming
@@ -62,7 +63,7 @@ V.AssetMap          rmb       2       ; temporary process logical mapping
 V.AssetLen          rmb       2       ; bytes copied to the asset bounce block
 
 V.RunCount          rmb       1
-V.CylPos            rmb       4                   physical cylinders; $FF unknown
+V.CylPos            rmb       8                   physical cylinders; $FF unknown
 
 name                fcs       /llfm11/
                     fcb       edition
@@ -78,6 +79,8 @@ start               lbra      ll_init
 ll_init             ldd       #$FFFF
                     std       V.CylPos,u
                     std       V.CylPos+2,u
+                    std       V.CylPos+4,u
+                    std       V.CylPos+6,u
                     clrb
                     andcc     #^Carry
                     rts
@@ -89,10 +92,10 @@ ll_term             clrb
 ********************************************************************
 * SetupCHS - convert V.LocalSect to controller cylinder/side/sector.
 ********************************************************************
-SetupCHS            lda       PD.DRV,y
-                    cmpa      #2
-                    lblo       Setup2D
+SetupCHS            lbsr      FloppyUnitA
                     cmpa      #4
+                    lblo       Setup2D
+                    cmpa      #8
                     lblo       Setup2HD
                     lbra       BadUnit
 
@@ -122,7 +125,7 @@ S2GotSide           stb       >FM11_MFDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_MFDC_SECTOR
-                    lda       PD.DRV,y
+                    lbsr      FloppyUnitA
                     sta       >FM11_MFDC_DRIVE
                     clrb
                     andcc     #^Carry
@@ -153,8 +156,8 @@ SHGotSide           stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR
-                    lda       PD.DRV,y
-                    suba      #2
+                    lbsr      FloppyUnitA
+                    suba      #4
                     sta       >FM11_FDC_DRIVE
                     clrb
                     andcc     #^Carry
@@ -179,8 +182,8 @@ AdvBuf              inc       V.LocalBuf,u
 * Count is computed before issuing the command. Use the initial sector
 * register, not its value after the multiple-record command.
 * Bounded to one side-track and one DMA mapping page (L2).
-ChunkCount          lda       PD.DRV,y
-                    cmpa      #2
+ChunkCount          lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       ChunkHD
                   IFEQ      FM11UseDMA0
                     lda       #1
@@ -389,8 +392,8 @@ DMA1WaitDone        lda       >FM11_DMA1_COUNT_H
 * adjacent logical pages map to non-contiguous physical pages.
 ********************************************************************
 ReadSector
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     lbhs      ReadSector2HD
                   IFNE      FM11UseDMA0
                     lbra      ReadSectorDMA
@@ -426,7 +429,7 @@ DMAReadError        lbsr      DiskIOFailed
                     ldb       #E$Read
                     rts
 
-ReadSector2HD       cmpa      #4
+ReadSector2HD       cmpa      #8
                     lbhs      BadUnit
                     pshs      cc
                     orcc      #IntMasks
@@ -499,8 +502,8 @@ WaitWriteDone       puls      x
                     rts
 
 WriteSector
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     lbhs      WriteSector2HD
                   IFNE      FM11UseDMA0
                     lbra      WriteSectorDMA
@@ -536,7 +539,7 @@ DMAWriteError       lbsr      DiskIOFailed
                     ldb       #E$Write
                     rts
 
-WriteSector2HD      cmpa      #4
+WriteSector2HD      cmpa      #8
                     lbhs      BadUnit
                     pshs      cc
                     orcc      #IntMasks
@@ -649,12 +652,12 @@ ll_getstat          ldx       PD.RGS,y
                     clra
                     clrb
                     std       R$X,x
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     lbhs       GetSize2HD
                     ldd       #D2TotalSectors
                     lbra       GetSizeDone
-GetSize2HD          cmpa      #4
+GetSize2HD          cmpa      #8
                     lbhs      BadUnit
                     ldd       #HD2TotalSectors
 GetSizeDone
@@ -698,8 +701,8 @@ ll_ipl              ldd       #IPLAssetBytes
                     lbcs       LIPLExit
                     lda       #4
                     sta       V.LocalCnt,u
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     lbhs       LIPL2HD
 
 LIPL2D              sta       >FM11_MFDC_DRIVE
@@ -716,9 +719,9 @@ LIPL2D              sta       >FM11_MFDC_DRIVE
                     lbsr      AssetFreeRAM
                     lbra      StatOK
 
-LIPL2HD             cmpa      #4
+LIPL2HD             cmpa      #8
                     lbhs       LIPLBadUnit
-                    suba      #2
+                    suba      #4
                     sta       >FM11_FDC_DRIVE
                     clra
                     lbsr      SeekCylinder
@@ -752,8 +755,8 @@ ll_boottrack        ldd       #BootAssetBytes
                     lbcs       LBTExit
                     lda       #21
                     sta       V.LocalCnt,u
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     lbhs       LBT2HD
 
 LBT2D               sta       >FM11_MFDC_DRIVE
@@ -779,9 +782,9 @@ LBT2D               sta       >FM11_MFDC_DRIVE
                     lbsr      AssetFreeRAM
                     lbra      StatOK
 
-LBT2HD              cmpa      #4
+LBT2HD              cmpa      #8
                     lbhs       LBTBadUnit
-                    suba      #2
+                    suba      #4
                     sta       >FM11_FDC_DRIVE
                     clra
                     lbsr      SeekCylinder
@@ -1025,10 +1028,10 @@ WriteAssetError     lbsr      DiskIOFailed
 * removes that temporary mapping before DMA starts.  The DMA address is then
 * generated directly from the F$AllRAM physical block number.
 ********************************************************************
-ll_writetrack       lda       PD.DRV,y
-                    cmpa      #2
-                    lblo       LWTSize2D
+ll_writetrack       lbsr      FloppyUnitA
                     cmpa      #4
+                    lblo       LWTSize2D
+                    cmpa      #8
                     lbhs      BadUnit
                     ldd       #WTrk2HDBytes
                     lbra       LWTSizeReady
@@ -1078,8 +1081,8 @@ LWTSizeReady        std       V.WTrkLen,u
                     puls      y,u
                     lbcs      LWTUnmapFail
 
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     lbhs       LWT2HD
 
 * 2D MiniFDC / DMA0.
@@ -1090,7 +1093,7 @@ LWTSizeReady        std       V.WTrkLen,u
                     lda       R$Y+1,x
                     anda      #$01
                     sta       >FM11_MFDC_SIDE
-                    lda       PD.DRV,y
+                    lbsr      FloppyUnitA
                     sta       >FM11_MFDC_DRIVE
 
                     ldd       V.WTrkBlk,u
@@ -1124,7 +1127,7 @@ LWTSizeReady        std       V.WTrkLen,u
                     lbra       LWTSuccess
 
 * 2HD standard FDC / DMA1.
-LWT2HD              cmpa      #4
+LWT2HD              cmpa      #8
                     lbhs      BadUnit
                     ldx       PD.RGS,y
                     lda       R$U+1,x
@@ -1133,8 +1136,8 @@ LWT2HD              cmpa      #4
                     lda       R$Y+1,x
                     anda      #$01
                     sta       >FM11_FDC_SIDE
-                    lda       PD.DRV,y
-                    suba      #2
+                    lbsr      FloppyUnitA
+                    suba      #4
                     sta       >FM11_FDC_DRIVE
 
                     ldd       V.WTrkBlk,u
@@ -1231,19 +1234,19 @@ UnknownSvc          orcc      #Carry
 * restoring its saved TRACK value. No verify on unformatted media.
 ********************************************************************
 SeekCylinder        pshs      a,x,y
-                    ldb       PD.DRV,y
-                    cmpb      #4
+                    lbsr      FloppyUnitB
+                    cmpb      #8
                     bhs       SeekBadUnit
                     leax      V.CylPos,u
                     leax      b,x
-                    cmpb      #2
+                    cmpb      #4
                     bhs       SeekStd
                     ldy       #FM11_MFDC_CMD
                     clr       >FM11_DMA0_MODE
                     bra       SeekSelect
 SeekStd             ldy       #FM11_FDC_CMD
                     clr       >FM11_DMA1_MODE
-                    subb      #2
+                    subb      #4
 SeekSelect          stb       5,y
                     lbsr      WaitFDC
                     bcs       SeekFail
@@ -1320,8 +1323,8 @@ WaitFDCDone         andcc     #^Carry
                     puls      x,b,pc
 
 InvalidateCylinder  pshs      d,x,cc
-                    ldb       PD.DRV,y
-                    cmpb      #4
+                    lbsr      FloppyUnitB
+                    cmpb      #8
                     bhs       InvDone
                     leax      V.CylPos,u
                     lda       #$FF
@@ -1333,21 +1336,37 @@ InvDone             puls      d,x,cc,pc
 * Preserve diagnostic status/error registers.
 DiskIOFailed        pshs      d,cc
                     lbsr      InvalidateCylinder
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       DiskFailStd
                     clr       >FM11_DMA0_MODE
                     lda       #$D0
                     sta       >FM11_MFDC_CMD
                     lda       >FM11_MFDC_STATUS
                     bra       DiskFailDone
-DiskFailStd         cmpa      #4
+DiskFailStd         cmpa      #8
                     bhs       DiskFailDone
                     clr       >FM11_DMA1_MODE
                     lda       #$D0
                     sta       >FM11_FDC_CMD
                     lda       >FM11_FDC_STATUS
 DiskFailDone        puls      d,cc,pc
+
+* Preserve old RBSuper slots and reject HDD/invalid slots.
+FloppyUnitA         lda       PD.DRV,y
+                    cmpa      #12
+                    bhs       FloppyBad
+                    pshs      x
+                    leax      >FloppyUnits,pcr
+                    lda       a,x
+                    puls      x,pc
+FloppyBad           lda       #$FF
+                    rts
+FloppyUnitB         pshs      a
+                    lbsr      FloppyUnitA
+                    tfr       a,b
+                    puls      a,pc
+FloppyUnits         fcb       0,1,4,5,$FF,$FF,$FF,$FF,2,3,6,7
 
                     emod
 eom                 equ       *

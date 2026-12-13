@@ -34,6 +34,7 @@ bootsize            rmb       2
 LSN0Ptr             rmb       2
 ddtks               rmb       1
 ddfmt               rmb       1
+BootUnitBit         rmb       1
 size                equ       .
 
 name                fcs       /Boot/
@@ -45,11 +46,20 @@ FLOPPY              equ       0
 * Re-establish binary sector addressing for the OS9Boot phase.  The IPL also
 * selects this mode, but the Boot module must not depend on controller state
 * surviving the intervening REL/kernel initialization.
-HWInit              lda       #MDCDMA2Select
+HWInit              lda       >$FD23
+                    coma
+                    anda      #3
+                    pshs      a
+                    anda      #1
+                    sta       BootUnitBit,u
+                    puls      a
+                    lsra
+                    ora       #MDCDMA2Select
                     sta       >FM11_MDC_SELECT
                     lda       #FM11_MDC_SETCMASK
                     sta       >FM11_MDC_CMD
-                    lda       #MDCBinaryMask
+                    lda       BootUnitBit,u
+                    ora       #MDCBinaryMask
                     sta       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
                     lbra      WaitResult
@@ -75,7 +85,8 @@ HWRead              pshs      b
 
                     lda       #FM11_MDC_READ
                     sta       >FM11_MDC_CMD
-                    clr       >FM11_MDC_DATA
+                    lda       BootUnitBit,u
+                    sta       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
                     puls      b,x
