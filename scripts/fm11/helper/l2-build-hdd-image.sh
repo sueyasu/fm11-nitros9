@@ -60,7 +60,7 @@ build_cpu() {
 --includedir=$ROOT/level2/modules/kernel \
 --includedir=$ROOT/level1/modules \
 --includedir=$ROOT/level1/modules/kernel \
--Dfm11=1 -DH6309=$H6309 \
+-Dfm11=1 -DH6309=$H6309 -DDrvCount=8 \
 -DNOS9VER=$NOS9VER -DNOS9MAJ=$NOS9MAJ -DNOS9MIN=$NOS9MIN"
 
     build() {
@@ -72,7 +72,7 @@ build_cpu() {
     }
 
     build "$ROOT/level1/modules/ioman.asm"       ioman
-    build "$ROOT/level1/modules/rbsuper.asm"     rbsuper -Dwildbits=1 -DDrvCount=5
+    build "$ROOT/level1/modules/rbsuper.asm"     rbsuper -Dwildbits=1
     build "$ROOT/level1/modules/scf.asm"         scf
     build "$ROOT/level2/modules/clock.asm"       clock
     build "$ROOT/level1/modules/clock2_soft.asm" clock2_soft
@@ -205,6 +205,15 @@ build_model() {
         dst=${item#*:}
         os9 copy -o=0 "$OUT/$src" "$RBF,CMDS/$dst"
         os9 attr "$RBF,CMDS/$dst" -e -pe >/dev/null
+    done
+
+    os9 makdir "$RBF,SYS"
+    os9 makdir "$RBF,SYS/MODULES"
+    for model in m2230b m2231b m2232b m2233b m2234b m2235b m2241b m2242b m2243b; do
+        for unit in 0 1 2 3; do
+            module="h${unit}_${model}_fm11"
+            os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
+        done
     done
 
     python3 "$DIR/patch-boot-descriptor.py" "$RBF"

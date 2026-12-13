@@ -44,7 +44,7 @@ build_one() {
 --includedir=$ROOT/level1/modules \
 --includedir=$ROOT/level1/modules/kernel \
 --includedir=$ROOT/level1/cmds \
--Dfm11=1 -DH6309=$H6309 -DUserMemLimit=64768 \
+-Dfm11=1 -DH6309=$H6309 -DUserMemLimit=64768 -DDrvCount=8 \
 -DNOS9VER=$NOS9VER -DNOS9MAJ=$NOS9MAJ -DNOS9MIN=$NOS9MIN"
 
     build() {
@@ -72,6 +72,21 @@ build_one() {
         $ASBASE --format=os9 --output="$OUT/$src" "$FM/modules/$src.asm"
     done
 
+    # Generate physical H1-H3 profiles without duplicating geometry sources.
+    for model in m2230b m2231b m2232b m2233b m2234b m2235b m2241b m2242b m2243b; do
+        for unit in 1 2 3; do
+            slot=$((4 + unit))
+            src="$OUT/h${unit}_${model}_fm11.asm"
+            sed -e "s/nam       H0/nam       H$unit/" \
+                -e "s@fcs       /H0/@fcs       /H$unit/@" \
+                -e "s/fcb       4 .*RBSuper.*/fcb       $slot/" \
+                "$FM/modules/h0_${model}_fm11.asm" > "$src"
+            # Fail closed if a source profile no longer matches the template.
+            grep -Eq "fcb[[:space:]]+$slot[[:space:]]*$" "$src" || exit 1
+            build "$src" "h${unit}_${model}_fm11"
+        done
+    done
+
     # Cobbler embeds the Level 2 target descriptors exactly as the Level 1
     # build does.  At run time it substitutes only these modules while copying
     # the resident OS9Boot image module-by-module.
@@ -96,7 +111,7 @@ build_one() {
     # Runtime system modules and commands.  Keep all assembly here so the
     # floppy-image stage only lays out already-built binaries.
     build "$ROOT/level1/modules/ioman.asm"       ioman
-    build "$ROOT/level1/modules/rbsuper.asm"     rbsuper -Dwildbits=1 -DDrvCount=5
+    build "$ROOT/level1/modules/rbsuper.asm"     rbsuper -Dwildbits=1
     build "$ROOT/level1/modules/scf.asm"         scf
     build "$ROOT/level2/modules/clock.asm"       clock
     build "$ROOT/level1/modules/clock2_soft.asm" clock2_soft

@@ -102,3 +102,18 @@ The normal entry point is:
 Internal Level 2 build helpers are under `scripts/fm11/helper/`.  For
 example, `scripts/fm11/helper/l2-build-core.sh all` builds the 6809 and
 HD6309 bootstrap cores without constructing complete floppy images.
+
+## Multiple MDC data drives
+
+Level 2 RBSuper uses eight drive-table slots, with 0..3 retaining the
+existing floppy assignments and 4..7 representing physical MDC units 0..3.
+Both low-level drivers and RBSuper must be assembled with the same DrvCount.
+All nine geometry profiles for H0..H3 are available under /DD/SYS/MODULES.
+The additional descriptors are deliberately not loaded by default. For example,
+with an M2233B attached to physical HDD 1:
+
+    load /dd/sys/modules/h1_m2233b_fm11
+    dir /h1
+
+Select the descriptor matching the actual attached disk. This change enables
+multiple data HDDs; bootstrapping from nonzero units is a separate change.

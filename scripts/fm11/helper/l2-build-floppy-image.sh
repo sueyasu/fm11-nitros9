@@ -149,6 +149,14 @@ build_media() {
         os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
     done
 
+    # Additional HDD descriptors are loadable, not resident in OS9Boot.
+    for model in m2230b m2231b m2232b m2233b m2234b m2235b m2241b m2242b m2243b; do
+        for unit in 1 2 3; do
+            module="h${unit}_${model}_fm11"
+            os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
+        done
+    done
+
     # Cobbler reads target-specific IPL and kernel-track images from /DD/SYS.
     # Install all target profiles on every system floppy so a 2D booted
     # system may cobble 2HD/HDD media and vice versa.
