@@ -60,7 +60,7 @@ build_cpu() {
 --includedir=$ROOT/level2/modules/kernel \
 --includedir=$ROOT/level1/modules \
 --includedir=$ROOT/level1/modules/kernel \
--Dfm11=1 -DH6309=$H6309 -DDrvCount=8 \
+-Dfm11=1 -DH6309=$H6309 -DDrvCount=12 \
 -DNOS9VER=$NOS9VER -DNOS9MAJ=$NOS9MAJ -DNOS9MIN=$NOS9MIN"
 
     build() {
@@ -209,6 +209,10 @@ build_model() {
 
     os9 makdir "$RBF,SYS"
     os9 makdir "$RBF,SYS/MODULES"
+    for module in md2_fm11 md3_fm11 nd2_fm11 nd3_fm11; do
+        os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
+        os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null
+    done
     for model in m2230b m2231b m2232b m2233b m2234b m2235b m2241b m2242b m2243b; do
         for unit in 0 1 2 3; do
             module="h${unit}_${model}_fm11"

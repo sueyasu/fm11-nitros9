@@ -44,7 +44,7 @@ build_one() {
 --includedir=$ROOT/level1/modules \
 --includedir=$ROOT/level1/modules/kernel \
 --includedir=$ROOT/level1/cmds \
--Dfm11=1 -DH6309=$H6309 -DUserMemLimit=64768 -DDrvCount=8 \
+-Dfm11=1 -DH6309=$H6309 -DUserMemLimit=64768 -DDrvCount=12 \
 -DNOS9VER=$NOS9VER -DNOS9MAJ=$NOS9MAJ -DNOS9MIN=$NOS9MIN"
 
     build() {
@@ -70,6 +70,27 @@ build_one() {
     for src in llfm11 llfm11hd h0_m2230b_fm11 h0_m2231b_fm11 h0_m2232b_fm11 h0_m2233b_fm11 h0_m2234b_fm11 h0_m2235b_fm11 h0_m2241b_fm11 h0_m2242b_fm11 h0_m2243b_fm11 dd_m2230b_fm11 dd_m2231b_fm11 dd_m2232b_fm11 dd_m2233b_fm11 dd_m2234b_fm11 dd_m2235b_fm11 dd_m2241b_fm11 dd_m2242b_fm11 dd_m2243b_fm11 d0_fm11 d1_fm11 d2_fm11 d3_fm11 d0_2hd_fm11 d1_2hd_fm11 d2_2hd_fm11 d3_2hd_fm11 dd_fm11 dd_2hd_fm11 md0_fm11 md1_fm11 nd0_fm11 nd1_fm11 fm11console term_fm11 fm11serial t1_fm11 init_fm11; do
         # shellcheck disable=SC2086
         $ASBASE --format=os9 --output="$OUT/$src" "$FM/modules/$src.asm"
+    done
+
+    # Keep existing descriptor slot numbers; append the extra floppy units.
+    for family in md nd; do
+        case "$family" in
+            md) base_slot=6; prefix=MD ;;
+            nd) base_slot=8; prefix=ND ;;
+        esac
+        for unit in 2 3; do
+            slot=$((base_slot + unit))
+            src="$OUT/${family}${unit}_fm11.asm"
+            sed -e "s/nam       ${prefix}1/nam       ${prefix}$unit/" \
+                -e "s@fcs       /${prefix}1/@fcs       /${prefix}$unit/@" \
+                "$FM/modules/${family}1_fm11.asm" | awk -v slot="$slot" '
+                    replace { print "                    fcb       " slot; replace=0; next }
+                    { print }
+                    /fcb[[:space:]]+DT.RBF[[:space:]]*$/ { replace=1 }
+                ' > "$src"
+            grep -Eq "fcb[[:space:]]+$slot[[:space:]]*$" "$src" || exit 1
+            build "$src" "${family}${unit}_fm11"
+        done
     done
 
     # Generate physical H1-H3 profiles without duplicating geometry sources.

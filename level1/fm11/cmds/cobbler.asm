@@ -80,6 +80,9 @@ bootloc             rmb       3
                     ifne      fm11
 FMAssetPath         rmb       1
                     ifgt      Level-1
+FMTargetSlot        rmb       1
+                    endc
+                    ifgt      Level-1
 FM11BootSectors     equ       21                  Level 2 REL/Boot/Krn track
                     else
 FM11BootSectors     equ       17                  Level 1 boot track
@@ -248,6 +251,10 @@ L013C               sta       ,y+
                     lda       <devpath
                     os9       I$GetStt
                     lbcs      Bye
+                    ifgt      Level-1
+                    lda       <pathopts+(PD.DRV-PD.OPT),u
+                    sta       >FMTargetSlot,u
+                    endc
                     ldd       <pathopts+(PD.CYL-PD.OPT),u
                     std       <u0034,u            target cylinders
                     ldd       <pathopts+(PD.SCT-PD.OPT),u
@@ -832,6 +839,12 @@ FMSelNameD          lda       1,y
 FMSelH0             lda       <u0034+12,u
                     cmpa      #2
                     lbne      FMSelDone
+                    ifgt      Level-1
+* Only replace /H0 geometry when the destination is physical HDD 0.
+                    lda       >FMTargetSlot,u
+                    cmpa      #4
+                    lbne      FMSelDone
+                    endc
                     ldd       <u0034,u
                     cmpd      #157
                     lbeq      FMSelH0_157

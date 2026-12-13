@@ -151,6 +151,11 @@ build_media() {
         os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null
     done
 
+    for module in md2_fm11 md3_fm11 nd2_fm11 nd3_fm11; do
+        os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
+        os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null
+    done
+
     # Additional HDD descriptors are loadable, not resident in OS9Boot.
     for model in m2230b m2231b m2232b m2233b m2234b m2235b m2241b m2242b m2243b; do
         for unit in 1 2 3; do

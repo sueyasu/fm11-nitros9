@@ -308,7 +308,6 @@ Krnp2LetTakeOver    os9       F$NProc   ; let it take over
 Krnp2Target         fcs       /krnp3/
                   IFNE    fm11
 FM11TrmpName        fcs       /FM11Trmp/
-                    use       bootdd.asm
                   ENDC
 
 Krnp2ControlDcrash  jmp       <D.Crash  ; transfer control to <D.Crash
@@ -493,6 +492,9 @@ NotRAMTbl           fcb       VICKY_BLK,$04 ; Longview: $FC-$FF devices; 252 SRA
                     fcb       $00,$00   ; end
                   ENDC
 *]]] Wildbits PORT
+                  IFNE    fm11
+                    use       bootdd.asm
+                  ENDC
                     emod
 eom                 equ       *         ; define assembler symbol eom
                     end

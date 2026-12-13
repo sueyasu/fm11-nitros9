@@ -105,8 +105,8 @@ HD6309 bootstrap cores without constructing complete floppy images.
 
 ## Multiple MDC data drives
 
-Level 2 RBSuper uses eight drive-table slots, with 0..3 retaining the
-existing floppy assignments and 4..7 representing physical MDC units 0..3.
+Level 2 RBSuper uses twelve drive-table slots, retaining the previous
+floppy and HDD assignments. Slots 8..11 add the remaining floppy units.
 Both low-level drivers and RBSuper must be assembled with the same DrvCount.
 All nine geometry profiles for H0..H3 are available under /DD/SYS/MODULES.
 The additional descriptors are deliberately not loaded by default. For example,
@@ -115,5 +115,34 @@ with an M2233B attached to physical HDD 1:
     load /dd/sys/modules/h1_m2233b_fm11
     dir /h1
 
-Select the descriptor matching the actual attached disk. This change enables
-multiple data HDDs; bootstrapping from nonzero units is a separate change.
+Select the descriptor matching the actual attached disk. All four MDC units support data access and DIP-selected boot.
+
+## DIP-selected boot drive
+
+The IPL and Boot module decode active-low FD23 bits 0..1 for 2D, 2HD
+and HDD boot. At kernel initialization the resident /DD descriptor is
+bound to the actual boot device and its module CRC is regenerated.
+Existing /D0..D3 aliases are unchanged (they retain their medium-profile
+assignments); /DD need not equal /D0 when booting a nonzero unit.
+
+| RBSuper slot | Physical device |
+|---|---|
+| 0,1 | /MD0, /MD1 |
+| 2,3 | /ND0, /ND1 |
+| 4..7 | /H0..H3 |
+| 8,9 | /MD2, /MD3 |
+| 10,11 | /ND2, /ND3 |
+
+The additional physical floppy descriptors are loadable from
+/DD/SYS/MODULES, for example:
+
+    load /dd/sys/modules/md2_fm11
+    dir /md2
+    load /dd/sys/modules/nd3_fm11
+    dir /nd3
+
+Rebuild the IPL, kernel track and OS9Boot together. Cobbler and OS9Gen
+must use the new /SYS/IPL and /SYS/BOOT assets and matching modules.
+Do not change the boot DIP while the bootstrap is executing.
+When booting a model other than the resident /H0 profile on H1..H3,
+select the correct model descriptor for H0 separately if needed.
