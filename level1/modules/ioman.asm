@@ -1084,6 +1084,9 @@ IChgExec
                   IFNE    H6309
                     tim       #PEXEC.+EXEC.,PD.MOD,y
                   ELSE
+* FM11ChangeDirRef may clobber B while updating the data directory.
+* Reload the mode before independently testing the execution directory.
+                    ldb       PD.MOD,y  ; reload path mode after data-directory update
                     bitb      #PEXEC.+EXEC. ; test execution-directory mode bits
                   ENDC
                     beq       ChgDirCleanupOk ; not Exec dir, exit w/o error
