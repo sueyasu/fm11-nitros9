@@ -627,7 +627,8 @@ FMIPLDMAWait        leax      >FMIPLDMAWaitMsg,pcr
 * Level 2 equivalent of FMWriteBootFile.  The resident OS9Boot lives in the
 * system DAT image, so copy one module at a time through F$CpyMem.  Normal
 * modules are written unchanged; FMSelectDesc returns an embedded target
-* descriptor for D0/D1/D2/D3/DD/H0 when substitution is required.
+* descriptor for DD when substitution is required. The HDD boot alias
+* is regenerated from the target geometry, not copied from the source.
 *
 * u0034+4  source logical address in system DAT
 * u0034+6  source bytes remaining
@@ -662,7 +663,7 @@ FMWL2Next           ldd       <u0034+6,u
 * F$CpyMem above copied only the module header, so the name itself is not
 * necessarily present in the local buffer.  Copy the first two name bytes
 * from the system DAT to the corresponding offset in u057E; those two bytes
-* are sufficient to distinguish D0/D1/D2/D3/DD/H0.
+* are sufficient to distinguish DD and H0..H3.
                     leax      >u057E,u
                     ldd       M$Name,x
                     pshs      d
@@ -710,7 +711,7 @@ FMWL2Select         tfr       x,y                 remember local header address
                     pshs      y
                     cmpx      ,s
                     leas      2,s
-                    beq       FMWL2CopyOriginal
+                    lbeq      FMWL2CopyOriginal
 
 * Descriptor substitution.  Advance through the source by the original
 * module size, but account DD.BSZ using the replacement module size.
@@ -749,13 +750,13 @@ FMWL2HaveChunk      sty       <u004B,u
                     leau      >u057E,u
                     os9       F$CpyMem
                     puls      u
-                    bcs       FMWL2Exit
+                    lbcs      FMWL2Exit
 
                     leax      >u057E,u
                     ldy       <u004B,u
                     lda       <newbpath
                     os9       I$Write
-                    bcs       FMWL2Exit
+                    lbcs      FMWL2Exit
 
                     ldd       <u004B,u
                     addd      <DD.BSZ
@@ -781,7 +782,7 @@ FMWL2Done           lda       <u0034+12,u
                     ldy       M$Size,x
                     lda       <newbpath
                     os9       I$Write
-                    bcs       FMWL2Exit
+                    lbcs      FMWL2Exit
                     tfr       y,d
                     addd      <DD.BSZ
                     std       <DD.BSZ

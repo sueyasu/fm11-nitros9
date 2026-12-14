@@ -198,7 +198,7 @@ build_model() {
         more:More dcheck:DCheck backup:Backup pwd:Pwd pxd:Pxd \
         minted:MinTED ded:dEd \
         dmem:DMem mfree:MFree mmap:MMap pmap:PMap proc:Proc \
-        format:Format
+        format:Format cobbler:Cobbler os9gen:OS9Gen
     do
         src=${item%%:*}
         dst=${item#*:}
@@ -208,8 +208,27 @@ build_model() {
 
     os9 makdir "$RBF,SYS"
     os9 makdir "$RBF,SYS/MODULES"
+    # Supply boot-generation assets on HDD systems as well as floppies.
+    os9 makdir "$RBF,SYS/BOOTLISTS"
+    os9 makdir "$RBF,SYS/IPL"
+    os9 makdir "$RBF,SYS/BOOT"
+    for module in $(awk '!/^#/ && NF && !seen[$0]++ { print $0 }' "$FM"/bootlists/bootlist.*); do
+        os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
+        os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null
+    done
+    for list in "$FM"/bootlists/bootlist.*; do
+        bltmp=$(mktemp "${TMPDIR:-/tmp}/fm11-l2-hdlist.XXXXXX")
+        awk '!/^#/ && NF { printf "/DD/SYS/MODULES/%s\\r", $0 }' "$list" > "$bltmp"
+        os9 copy -o=0 "$bltmp" "$RBF,SYS/BOOTLISTS/${list##*/}"
+        rm -f "$bltmp"
+    done
+    for media in 2D 2HD HD; do
+        os9 copy -o=0 "$OUT/IPL.$media" "$RBF,SYS/IPL/IPL.$media"
+        os9 copy -o=0 "$OUT/Bootp1.$media" "$RBF,SYS/BOOT/Bootp1.$media"
+    done
     for model in m2230b m2231b m2232b m2233b m2234b m2235b m2241b m2242b m2243b; do
-        for unit in 0 1 2 3; do
+        # H0 model templates are already installed by the HDD bootlists.
+        for unit in 1 2 3; do
             module="h${unit}_${model}_fm11"
             os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
             os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null

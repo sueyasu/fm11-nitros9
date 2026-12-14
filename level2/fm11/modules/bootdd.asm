@@ -27,7 +27,7 @@ FM11DD2D            cmpa      #2
                     lbra      FM11DDStore
 FM11DDHD            adda      #4
                     pshs      a
-                    bsr       FM11DDStore
+                    lbsr      FM11DDStore
                     puls      a
                     lbcs      FM11DDExit
 * HDD bootfiles contain a second descriptor of the same model, named
