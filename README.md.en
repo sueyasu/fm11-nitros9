@@ -14,14 +14,14 @@ Both the Motorola 6809 and Hitachi HD63C09 builds have been tested booting from 
 
 ### Common hardware and device support
 
-Level 1 and Level 2 share the same device support:
+Level 1 and Level 2 support the following devices:
 
 - Motorola 6809 / Hitachi HD63C09
 - FM-11 local console
 - USART0 serial terminal
-- 5.25-inch 2D floppy
-- 5.25-inch 2HD floppy
-- Fujitsu hard disk for FM-11
+- Four 5.25-inch 2D floppy drives
+- Four 5.25-inch 2HD floppy drives
+- Fujitsu hard disks for FM-11 (one in Level 1, four in Level 2)
 
 ### Level 1
 
@@ -179,34 +179,23 @@ fm11-m2233b.img
 
 The image initially contains no IPL, boot track, RBF filesystem, or OS files. Attach it to the FM-11 emulator as the matching HDD model and initialize it from NitrOS-9.
 
-## Floppy configuration
+## Boot drive and device names
 
-The physical device names are common to Level 1 and Level 2:
+| Device | Physical unit |
+|---|---|
+| /MD0 through /MD3 | 2D floppy 0 through 3 |
+| /ND0 through /ND3 | 2HD floppy 0 through 3 |
+| /H0 | HDD0 (both levels) |
+| /H1 through /H3 | HDD1 through 3 (Level 2 only) |
+| /DD | Actual boot disk |
 
-```text
-/MD0, /MD1 = 5.25-inch 2D
-/ND0, /ND1 = 5.25-inch 2HD
-```
+Mount the system image in the intended physical drive. In the emulator's DIP settings, enable the boot medium and select its physical unit (0 through 3), apply the settings and reset. Enable only the desired medium to avoid other boot candidates. Level 1 HDD boot requires unit 0. Physical names are independent of the boot medium; /D0 through /D3 aliases are not provided. Use /DD/CMDS and /DD/SYS for system files.
 
-Both Level 1 and Level 2 use logical `/D0` through `/D3` aliases according to the selected system profile.
-
-2D system:
-
-```text
-/D0, /D1 = 2D
-/D2, /D3 = 2HD
-```
-
-2HD system:
-
-```text
-/D0, /D1 = 2HD
-/D2, /D3 = 2D
-```
+Both levels use RBSuper slots 0/1 for MD0/1, 2/3 for ND0/1, 4 through 7 for H0 through H3, 8/9 for MD2/3 and 10/11 for ND2/3. Level 1 reserves slots 5 through 7.
 
 ## HDD configuration and usage
 
-The HDD device name is `/H0` on both Level 1 and Level 2. Descriptors and boot lists are provided for each HDD model currently supported by the FM-11 emulator.
+Standard floppy bootfiles include an M2233B /H0 descriptor on both levels. Level 2 HDD bootfiles contain a descriptor for the boot disk's model and bind it to the actual boot unit at startup. All other HDD descriptors can be loaded as needed on Level 2. Use a descriptor matching the physical unit and disk geometry. To use another model at HDD0 with a resident M2233B descriptor, prepare an OS9Boot containing the appropriate H0 profile.
 
 Supported models:
 
@@ -236,6 +225,8 @@ Attach the image to the emulator as an M2233B drive and boot either a Level 1 or
 format /h0
 ```
 
+For a second or subsequent HDD on Level 2, load its matching descriptor first, for example `load /dd/sys/modules/h2_m2233b_fm11` and then `format /h2`.
+
 To make a bootable HDD based on the currently running system configuration, use `cobbler`:
 
 ```text
@@ -250,7 +241,20 @@ os9gen /h0 < /DD/SYS/BOOTLISTS/bootlist.hd.m2233b
 
 Change the model suffix for another supported HDD. `bootlist.hd` is the default M2233B profile.
 
-When using the HDD as a normal system disk, copy the required contents of `/DD/CMDS` and `/DD/SYS` from the system floppy to the HDD as needed. `cobbler` and `os9gen` read IPL and Bootp1 data from `/DD/SYS/IPL` and `/DD/SYS/BOOT`.
+Copy the system commands and files before booting the target. For example, after formatting Level 2 HDD2, with empty destination directories:
+
+```text
+cobbler /h2
+makdir /h2/CMDS
+makdir /h2/SYS
+chd /dd/CMDS
+dsave /h2/CMDS ! shell -p
+chd /dd/SYS
+dsave /h2/SYS ! shell -p
+chd /dd
+```
+
+Select HDD boot and physical unit 2 in the DIP settings, then reset. Both /DD and /H2 refer to the boot disk. Substitute the desired physical device name for other supported targets. `cobbler` and `os9gen` read IPL and Bootp1 data from `/DD/SYS/IPL` and `/DD/SYS/BOOT`.
 
 ## `/DD/SYS` layout
 

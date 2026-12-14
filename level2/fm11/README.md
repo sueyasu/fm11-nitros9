@@ -127,7 +127,7 @@ Select the descriptor matching the actual attached disk. All four MDC units supp
 The IPL and Boot module decode active-low FD23 bits 0..1 for 2D, 2HD
 and HDD boot. At kernel initialization the resident /DD descriptor is
 bound to the actual boot device and its module CRC is regenerated.
-The former /D0..D3 aliases are no longer provided in Level 2.
+Use the physical device names below; /D0..D3 aliases are not provided.
 
 | RBSuper slot | Physical device |
 |---|---|
@@ -139,8 +139,8 @@ The former /D0..D3 aliases are no longer provided in Level 2.
 
 All eight physical floppy descriptors are resident in OS9Boot on every medium. No load command is necessary.
 
-Rebuild the IPL, kernel track and OS9Boot together. Cobbler and OS9Gen
-must use the new /SYS/IPL and /SYS/BOOT assets and matching modules.
+Cobbler and OS9Gen use /DD/SYS/IPL and /DD/SYS/BOOT assets and modules
+matching the running OS level and CPU build.
 Do not change the boot DIP while the bootstrap is executing.
 HDD bootfiles contain a model-specific H0 template, renamed to Hn and
 bound to slot 4+n during kernel initialization. Both /DD and /Hn have

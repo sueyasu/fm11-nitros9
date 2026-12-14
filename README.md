@@ -14,14 +14,14 @@ FM-11 向け **NitrOS-9 Level 1 / Level 2** の移植は、いずれも基本実
 
 ### 共通ハードウェア／デバイス対応
 
-Level 1 / Level 2 のデバイス対応状況は次の通りです。
+Level 1 / Level 2 の共通デバイスとHDD対応数は次の通りです。
 
 - Motorola 6809 / Hitachi HD63C09
 - FM-11ローカルコンソール
 - USART0シリアル端末
-- 5.25インチ 2D FDD
-- 5.25インチ 2HD FDD
-- 富士通製FM-11用HDD
+- 5.25インチ 2D FDD（4台）
+- 5.25インチ 2HD FDD（4台）
+- 富士通製FM-11用HDD（Level 1: 1台、Level 2: 4台）
 
 
 ### Level 1
@@ -181,7 +181,7 @@ fm11-m2233b.img
 この段階ではIPL、boot track、RBF filesystem、OSファイルは入っていません。FM-11エミュレータでHDD機種を設定してから接続し、NitrOS-9上で初期化します。
 
 
-## FDD構成
+## 起動ドライブとデバイス名
 
 物理デバイス名はLevel 1 / Level 2で共通です。
 
@@ -190,7 +190,11 @@ fm11-m2233b.img
 - `/DD`: DIPスイッチで選択した起動ディスク
 - `/H0`: HDD0（Level 1では1台のみ、Level 2ではH0～H3に対応）
 
-論理FDD名 `/D0`～`/D3` は使用しません。RBSuperのスロットは両Level共通で、MD0/1=0/1、ND0/1=2/3、H0～H3=4～7、MD2/3=8/9、ND2/3=10/11です。Level 1では5～7を予約とします。
+ディスクイメージを目的の物理ドライブに装着し、エミュレータのDIPスイッチ設定で起動媒体と起動ドライブ番号（0～3）を選択してリセットします。例えば2HD FDD 2から起動する場合は、2HD FDDを有効にし、起動ドライブ番号を2にします。HDD起動はLevel 1では番号0、Level 2では0～3を指定できます。目的の媒体だけを有効にすると確実に選択できます。
+
+起動後、`/DD` は実際の起動ディスクを指します。システムコマンドや設定ファイルは `/DD/CMDS` と `/DD/SYS` から参照できます。物理デバイス名は起動媒体によって変わりません。論理FDD名 `/D0`～`/D3` は提供しません。
+
+RBSuperのスロットは両Level共通で、MD0/1=0/1、ND0/1=2/3、H0～H3=4～7、MD2/3=8/9、ND2/3=10/11です。Level 1では5～7を予約とします。
 
 ## HDD構成と利用方法
 
@@ -225,6 +229,15 @@ scripts/fm11/make-hdd-image.sh m2233b
 format /h0
 ```
 
+Level 2で別のHDDを使用する場合は、実際の装置番号と機種に合ったディスクリプタをロードします。例えばHDD2がM2233Bの場合:
+
+```text
+load /dd/sys/modules/h2_m2233b_fm11
+format /h2
+```
+
+標準FDDのH0はM2233B専用です。HDD0に別機種を接続する場合は、その機種に合ったH0ディスクリプタを含むOS9Bootを用意してください。HDD起動時には起動ディスクの機種に合ったディスクリプタが常駐します。
+
 現在起動中のシステム構成を基にbootable HDDを作る場合は `cobbler` を利用できます。
 
 ```text
@@ -239,7 +252,20 @@ os9gen /h0 < /DD/SYS/BOOTLISTS/bootlist.hd.m2233b
 
 ほかのHDD機種では末尾の機種名を変更します。`bootlist.hd` は既定のM2233B profileです。
 
-HDDを通常のシステムディスクとして利用する場合は、必要に応じてシステムFDDの `/DD/CMDS` や `/DD/SYS` の内容をHDD側にコピーしてください。IPLとBootp1は `cobbler` / `os9gen` が `/DD/SYS/IPL` と `/DD/SYS/BOOT` から読み込みます。
+起動ディスクにはコマンドとシステムファイルも必要です。例えばLevel 2のHDD2を初期化した後、次のように実行します（コピー先は空の状態にしてください）。
+
+```text
+cobbler /h2
+makdir /h2/CMDS
+makdir /h2/SYS
+chd /dd/CMDS
+dsave /h2/CMDS ! shell -p
+chd /dd/SYS
+dsave /h2/SYS ! shell -p
+chd /dd
+```
+
+コピー完了後、DIPスイッチでHDDと装置番号2を選択し、リセットすると `/DD` と `/H2` がその起動HDDを指します。HDD0やFDDの起動ディスク化も、対象の物理デバイス名を指定して同様に行えます。IPLとBootp1は `cobbler` / `os9gen` が `/DD/SYS/IPL` と `/DD/SYS/BOOT` から読み込みます。
 
 
 ## `/DD/SYS` の構成
