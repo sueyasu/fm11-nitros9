@@ -1,11 +1,8 @@
 ********************************************************************
 * llfm11 - FM-11 low-level floppy driver for RBSuper
 *
-* PD.DRV mapping:
-*   0 = /D0, /MD0 : built-in 5-inch 2D drive 0 (MiniFDC + DMA0)
-*   1 = /D1, /MD1 : built-in 5-inch 2D drive 1 (MiniFDC + DMA0)
-*   2 = /D2, /ND0 : built-in 5-inch 2HD drive 0 (standard FDC + DMA1)
-*   3 = /D3, /ND1 : built-in 5-inch 2HD drive 1 (standard FDC + DMA1)
+* PD.DRV 0,1,8,9 = MD0..3; 2,3,10,11 = ND0..3.
+* Normalize to physical indices 0..3 (2D), 4..7 (2HD).
 *
 * 2D geometry:  40 cylinders x 2 sides x 16 x 256-byte sectors.
 * 2HD geometry: 77 cylinders x 2 sides x 26 x 256-byte sectors for
@@ -48,7 +45,7 @@ V.LocalSect         rmb       3
 V.LocalCnt          rmb       1
 V.LocalBuf          rmb       2
 V.RunCount          rmb       1
-V.CylPos            rmb       4                   physical cylinders; $FF unknown
+V.CylPos            rmb       8                   physical cylinders; $FF unknown
 
 name                fcs       /llfm11/
                     fcb       edition
@@ -65,6 +62,8 @@ start               lbra      ll_init
 ll_init             ldd       #$FFFF
                     std       V.CylPos,u
                     std       V.CylPos+2,u
+                    std       V.CylPos+4,u
+                    std       V.CylPos+6,u
                     clrb
                     andcc     #^Carry
                     rts
@@ -77,12 +76,12 @@ ll_term             clrb
 * SetupCHS
 *
 * Convert V.LocalSect to controller CHS according to PD.DRV.
-* PD.DRV 0/1 use the 2D MiniFDC; 2/3 use the 2HD standard FDC.
+* Normalized units 0..3 use MiniFDC; 4..7 use standard FDC.
 ********************************************************************
-SetupCHS            lda       PD.DRV,y
-                    cmpa      #2
-                    blo       Setup2D
+SetupCHS            lbsr      FloppyUnitA
                     cmpa      #4
+                    lblo      Setup2D
+                    cmpa      #8
                     lblo       Setup2HD
                     lbra       BadUnit
 
@@ -110,7 +109,7 @@ S2_GotSide          stb       >FM11_MFDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_MFDC_SECTOR
-                    lda       PD.DRV,y
+                    lbsr      FloppyUnitA
                     sta       >FM11_MFDC_DRIVE
                     clrb
                     andcc     #^Carry
@@ -140,8 +139,8 @@ SH_GotSide          stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR
-                    lda       PD.DRV,y
-                    suba      #2
+                    lbsr      FloppyUnitA
+                    suba      #4
                     sta       >FM11_FDC_DRIVE
                     clrb
                     andcc     #^Carry
@@ -167,8 +166,8 @@ LL_ADVBUF           inc       V.LocalBuf,u        +$0100
 * Count is computed before issuing the command. Use the initial sector
 * register, not its value after the multiple-record command.
 * Bounded to one side-track and one DMA mapping page (L2).
-ChunkCount          lda       PD.DRV,y
-                    cmpa      #2
+ChunkCount          lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       ChunkHD
                     lda       #D2SectorsPerSide+1
                     suba      >FM11_MFDC_SECTOR
@@ -217,8 +216,8 @@ AdvanceRun          lbsr      Advance
 * Read one physical 256-byte sector through the controller selected by
 * PD.DRV.  SetupCHS must already have been called.
 ********************************************************************
-ReadSector          lda       PD.DRV,y
-                    cmpa      #2
+ReadSector          lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       Read2HD
 
 Read2D              ldx       V.LocalBuf,u
@@ -277,8 +276,8 @@ ReadError           lbsr      AbortTransfer
 ********************************************************************
 * Write one physical 256-byte sector through the selected controller.
 ********************************************************************
-WriteSector         lda       PD.DRV,y
-                    cmpa      #2
+WriteSector         lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       Write2HD
 
 Write2D             ldx       V.LocalBuf,u
@@ -466,13 +465,13 @@ ll_getstat          ldx       PD.RGS,y
                     clra
                     clrb
                     std       R$X,x
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       gs_2hd
                     ldd       #D2TotalSectors
                     bra       gs_size
 
-gs_2hd              cmpa      #4
+gs_2hd              cmpa      #8
                     lbhs      BadUnit
                     ldd       #HD2TotalSectors
 gs_size             std       R$Y,x
@@ -525,8 +524,8 @@ ll_ipl              ldx       PD.RGS,y
                     stx       V.LocalBuf,u
                     lda       #4
                     sta       V.LocalCnt,u
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       LIPL_2HD
 
 LIPL_2D             sta       >FM11_MFDC_DRIVE
@@ -542,9 +541,9 @@ LIPL_2D             sta       >FM11_MFDC_DRIVE
                     lbcs      LIPL_Exit
                     lbra      ss_ok
 
-LIPL_2HD            cmpa      #4
+LIPL_2HD            cmpa      #8
                     lbhs      BadUnit
-                    suba      #2
+                    suba      #4
                     sta       >FM11_FDC_DRIVE
                     clra
                     lbsr      SeekCylinder
@@ -572,8 +571,8 @@ ll_boottrack        ldx       PD.RGS,y
                     stx       V.LocalBuf,u
                     lda       #17
                     sta       V.LocalCnt,u
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       LBT_2HD
 
 LBT_2D              sta       >FM11_MFDC_DRIVE
@@ -599,9 +598,9 @@ LBT_2D              sta       >FM11_MFDC_DRIVE
                     lbcs      LBT_Exit
                     lbra      ss_ok
 
-LBT_2HD             cmpa      #4
+LBT_2HD             cmpa      #8
                     lbhs      BadUnit
-                    suba      #2
+                    suba      #4
                     sta       >FM11_FDC_DRIVE
                     clra
                     lbsr      SeekCylinder
@@ -628,8 +627,8 @@ LBT_Exit             rts
 *
 * FM-11 Format reserves physical cylinder 0 and passes cylinder 1 onward.
 ********************************************************************
-ll_writetrack       lda       PD.DRV,y
-                    cmpa      #2
+ll_writetrack       lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       LWT_2HD
 
 LWT_2D              ldx       PD.RGS,y
@@ -639,7 +638,7 @@ LWT_2D              ldx       PD.RGS,y
                     lda       R$Y+1,x
                     anda      #$01
                     sta       >FM11_MFDC_SIDE
-                    lda       PD.DRV,y
+                    lbsr      FloppyUnitA
                     sta       >FM11_MFDC_DRIVE
                     ldx       R$X,x
                     clr       >FM11_DMA0_ADDR_H
@@ -659,7 +658,7 @@ LWT_2D              ldx       PD.RGS,y
                     lbne       LWT_Error
                     lbra      ss_ok
 
-LWT_2HD             cmpa      #4
+LWT_2HD             cmpa      #8
                     lbhs      BadUnit
                     ldx       PD.RGS,y
                     lda       R$U+1,x
@@ -668,8 +667,8 @@ LWT_2HD             cmpa      #4
                     lda       R$Y+1,x
                     anda      #$01
                     sta       >FM11_FDC_SIDE
-                    lda       PD.DRV,y
-                    suba      #2
+                    lbsr      FloppyUnitA
+                    suba      #4
                     sta       >FM11_FDC_DRIVE
                     ldx       R$X,x
                     clr       >FM11_DMA1_ADDR_H
@@ -705,19 +704,19 @@ ss_ok               clrb
 * restoring its saved TRACK value. No verify on unformatted media.
 ********************************************************************
 SeekCylinder        pshs      a,x,y
-                    ldb       PD.DRV,y
-                    cmpb      #4
+                    lbsr      FloppyUnitB
+                    cmpb      #8
                     lbhs       SeekBadUnit
                     leax      V.CylPos,u
                     leax      b,x
-                    cmpb      #2
+                    cmpb      #4
                     bhs       SeekStd
                     ldy       #FM11_MFDC_CMD
                     clr       >FM11_DMA0_MODE
                     bra       SeekSelect
 SeekStd             ldy       #FM11_FDC_CMD
                     clr       >FM11_DMA1_MODE
-                    subb      #2
+                    subb      #4
 SeekSelect          stb       5,y
                     lbsr      WaitFDC
                     bcs       SeekFail
@@ -793,8 +792,8 @@ WaitFDCDone         andcc     #^Carry
                     puls      x,b,pc
 
 InvalidateCylinder  pshs      d,x,cc
-                    ldb       PD.DRV,y
-                    cmpb      #4
+                    lbsr      FloppyUnitB
+                    cmpb      #8
                     bhs       InvDone
                     leax      V.CylPos,u
                     lda       #$FF
@@ -804,8 +803,8 @@ InvDone             puls      d,x,cc,pc
 
 
 AbortTransfer       lbsr      InvalidateCylinder
-                    lda       PD.DRV,y
-                    cmpa      #2
+                    lbsr      FloppyUnitA
+                    cmpa      #4
                     bhs       AbortHD
                     clr       >FM11_DMA0_MODE
                     lda       #$D0
@@ -843,6 +842,22 @@ WaitDMACount        lda       ,x
                     bne       WaitDMAFail
                     andcc     #^Carry
                     puls      b,y,x,pc
+
+* Preserve Level 2 RBSuper slot numbering, including the HDD slots.
+FloppyUnitA         lda       PD.DRV,y
+                    cmpa      #12
+                    bhs       FloppyBad
+                    pshs      x
+                    leax      >FloppyUnits,pcr
+                    lda       a,x
+                    puls      x,pc
+FloppyBad           lda       #$FF
+                    rts
+FloppyUnitB         pshs      a
+                    lbsr      FloppyUnitA
+                    tfr       a,b
+                    puls      a,pc
+FloppyUnits         fcb       0,1,4,5,$FF,$FF,$FF,$FF,2,3,6,7
 
                     emod
 eom                 equ       *

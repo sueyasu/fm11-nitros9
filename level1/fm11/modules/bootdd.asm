@@ -25,29 +25,9 @@ FM11DD2D            cmpa      #2
                     lblo      FM11DDStore
                     adda      #6
                     lbra      FM11DDStore
-FM11DDHD            adda      #4
-                    pshs      a
-                    lbsr      FM11DDStore
-                    puls      a
-                    lbcs      FM11DDExit
-* HDD bootfiles contain a second descriptor of the same model, named
-* H0 on disk. Bind its name AND unit to the selected physical HDD.
-* Do not reserve the name H0 when booting from H1, H2 or H3.
-                    pshs      a
-                    leax      >FM11H0Name,pcr
-                    lda       #Devic+Objct
-                    os9       F$Link
-                    puls      a
-                    lbcs      FM11DDExit
-                    sta       IT.DRV,u
-                    suba      #4
-                    adda      #$B0
-                    pshs      a
-                    ldd       M$Name,u
-                    leax      d,u
-                    puls      a
-                    sta       1,x
-                    lbra      FM11DDCRC
+FM11DDHD            tsta
+                    lbne      FM11DDBad ; Level 1 supports only HDD0
+                    lda       #4
 FM11DDStore         cmpa      IT.DRV,u
                     lbeq      FM11DDUnlink
                     sta       IT.DRV,u
@@ -90,4 +70,3 @@ FM11DDBad           os9       F$UnLink
                     orcc      #Carry
                     rts
 FM11DDName          fcs       /DD/
-FM11H0Name          fcs       /H0/
