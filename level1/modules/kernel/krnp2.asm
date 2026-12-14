@@ -216,9 +216,15 @@ ValBoot             ldd       ,x        ; grab the first two bytes
 ValBoot1            leax      1,x       ; advance one byte
 ValBoot2            cmpx      <D.BTHI   ; are we less that the high mark of the bootfile?
                     bcs       ValBoot   ; branch if we are
+                  IFNE    fm11
+                    lbsr      FM11BindDD ; bind boot descriptor before first directory change
+                  ENDC
 JmpBtEr             puls      pc,u      ; retore register and return to caller
 
 
+                  IFNE    fm11
+                    use       modules/bootdd.asm
+                  ENDC
                     endc
                   IFNE    UseFDebug ; begin conditional assembly for UseFDebug
                     use       fdebug.asm ; include source file fdebug.asm

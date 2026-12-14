@@ -27,17 +27,27 @@ LSN0Ptr             rmb       2
 ddtks               rmb       1
 ddfmt               rmb       1
 hwlba               rmb       3
+BootUnitBit         rmb       1
 size                equ       .
 name                fcs       /Boot/
                     fcb       edition
 LSN24BIT            equ       1
 FLOPPY              equ       0
 
-HWInit              lda       #MDCDMA2Select
+HWInit              lda       >$FD23
+                    coma
+                    anda      #3
+                    pshs      a
+                    anda      #1
+                    sta       BootUnitBit,u
+                    puls      a
+                    lsra
+                    ora       #MDCDMA2Select
                     sta       >FM11_MDC_SELECT
                     lda       #FM11_MDC_SETCMASK
                     sta       >FM11_MDC_CMD
-                    lda       #MDCBinaryMask
+                    lda       BootUnitBit,u
+                    ora       #MDCBinaryMask
                     sta       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
                     lbsr      WaitResult
@@ -66,7 +76,8 @@ HWRead              pshs      b
                     sta       >FM11_DMA2_MODE
                     lda       #FM11_MDC_READ
                     sta       >FM11_MDC_CMD
-                    clr       >FM11_MDC_DATA       parameter 0: drive 0
+                    lda       BootUnitBit,u
+                    sta       >FM11_MDC_DATA       parameter 0: unit within controller pair
                     clr       >FM11_MDC_DATA       parameter 1
                     clr       >FM11_MDC_DATA       address bits 31..24
                     lda       hwlba,u

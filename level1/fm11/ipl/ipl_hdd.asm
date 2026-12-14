@@ -31,15 +31,26 @@ MDCError            equ       $80
 MDCBinaryMask       equ       $70
 MDCDMA2Select       equ       $20
 
-start               lda       #MDCDMA2Select
+start               orcc      #$50
+                    lds       #$3F00
+                    lda       >$FD23
+                    coma
+                    anda      #3
+                    pshs      a
+                    anda      #1
+                    sta       unitbit
+                    puls      a
+                    lsra
+                    ora       #MDCDMA2Select
                     sta       >FM11_MDC_SELECT
                     lda       #FM11_MDC_SETCMASK
                     sta       >FM11_MDC_CMD
-                    lda       #MDCBinaryMask
+                    lda       unitbit
+                    ora       #MDCBinaryMask
                     sta       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
-                    bsr       waitresult
-                    bcs       fail
+                    lbsr      waitresult
+                    lbcs      fail
                     lda       #2
                     sta       sector
                     ldx       #$EB00
@@ -52,7 +63,8 @@ nextsec             clr       >FM11_DMA2_ADDR_H
                     sta       >FM11_DMA2_MODE
                     lda       #FM11_MDC_READ
                     sta       >FM11_MDC_CMD
-                    clr       >FM11_MDC_DATA
+                    lda       unitbit
+                    sta       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
@@ -62,20 +74,21 @@ nextsec             clr       >FM11_DMA2_ADDR_H
                     lda       #1
                     sta       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
-                    bsr       waitresult
-                    bcs       fail
+                    lbsr      waitresult
+                    lbcs      fail
                     lda       >FM11_DMA2_MODE
                     bita      #FM11_DMA_DONE
-                    beq       fail
+                    lbeq      fail
                     lda       >FM11_DMA2_COUNT_H
                     ora       >FM11_DMA2_COUNT_L
-                    bne       fail
+                    lbne      fail
                     inc       sector
                     leax      $0100,x
                     lda       sector
                     cmpa      #19
-                    blo       nextsec
+                    lblo      nextsec
                     jmp       $EB02
+unitbit             fcb       0
 sector              fcb       2
 fail                bra       fail
 

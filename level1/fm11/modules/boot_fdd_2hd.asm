@@ -42,6 +42,7 @@ LSN0Ptr             rmb       2
 ddtks               rmb       1
 ddfmt               rmb       1
 CurCylinder         rmb       1                   $FF = unknown physical position
+BootUnit            rmb       1
 size                equ       .
 
 name                fcs       /Boot/
@@ -59,7 +60,11 @@ FM11BootSeek        equ       1                   check all HWRead failures
 HWInit              lda       >FM11_DMA1_MODE
                     anda      #^FM11_DMA_ENABLE
                     sta       >FM11_DMA1_MODE
-                    clr       >FM11_FDC_DRIVE
+                    lda       >$FD23
+                    coma
+                    anda      #3
+                    sta       BootUnit,u
+                    sta       >FM11_FDC_DRIVE
                     lda       #$FF
                     sta       CurCylinder,u
                     clrb
@@ -108,7 +113,6 @@ HWGotSide           stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR
-                    clr       >FM11_FDC_DRIVE
 
 * Level 1 uses a flat 16-bit address space, so blockloc is also the DMA
 * physical address.  Mask interrupts only while programming DMA/FDC.
@@ -188,7 +192,8 @@ HWSectorError       orcc      #Carry
 ********************************************************************
 HWSeek              pshs      a,x
                     clr       >FM11_DMA1_MODE
-                    clr       >FM11_FDC_DRIVE
+                    lda       BootUnit,u
+                    sta       >FM11_FDC_DRIVE
                     bsr       HWWaitFDC
                     bcs       HWSeekFail
                     lda       CurCylinder,u

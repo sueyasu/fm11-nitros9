@@ -33,7 +33,10 @@ start               bra       main
 
 main                orcc      #$50
                     lds       #$3F00
-                    clr       >FM11_FDC_DRIVE
+                    lda       >$FD23
+                    coma
+                    anda      #3
+                    sta       >FM11_FDC_DRIVE
 
 * The 2HD MFM data track runs at 500 kb/s (16 us/byte).
 * The boot IPL uses HD6844 DMA to transfer into the final physical

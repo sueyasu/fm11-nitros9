@@ -33,7 +33,10 @@ start               bra       main
 
 main                orcc      #$50
                     lds       #$3F00
-                    clr       >FM11_FDC_DRIVE
+                    lda       >$FD23
+                    coma
+                    anda      #3
+                    sta       >FM11_FDC_DRIVE
 
 * Bank 0 is identity-mapped before the boot image enables the MMU.
 * Transfer directly into the final boottrack address via HD6844.
