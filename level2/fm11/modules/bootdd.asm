@@ -4,33 +4,55 @@
 FM11BindDD          leax      >FM11DDName,pcr
                     lda       #Devic+Objct
                     os9       F$Link
-                    bcs       FM11DDExit
+                    lbcs      FM11DDExit
                     lda       >$FD23
                     coma
                     anda      #3
                     ldx       M$Port+1,u
                     cmpx      #FM11_MDC_CMD
-                    beq       FM11DDHD
+                    lbeq      FM11DDHD
                     cmpx      #FM11_MFDC_CMD
-                    beq       FM11DD2D
+                    lbeq      FM11DD2D
                     cmpx      #FM11_FDC_CMD
-                    bne       FM11DDBad
+                    lbne      FM11DDBad
                     cmpa      #2
-                    blo       FM11DDStdLow
+                    lblo      FM11DDStdLow
                     adda      #8
-                    bra       FM11DDStore
+                    lbra      FM11DDStore
 FM11DDStdLow        adda      #2
-                    bra       FM11DDStore
+                    lbra      FM11DDStore
 FM11DD2D            cmpa      #2
-                    blo       FM11DDStore
+                    lblo      FM11DDStore
                     adda      #6
-                    bra       FM11DDStore
+                    lbra      FM11DDStore
 FM11DDHD            adda      #4
+                    pshs      a
+                    bsr       FM11DDStore
+                    puls      a
+                    lbcs      FM11DDExit
+* HDD bootfiles contain a second descriptor of the same model, named
+* H0 on disk. Bind its name AND unit to the selected physical HDD.
+* Do not reserve the name H0 when booting from H1, H2 or H3.
+                    pshs      a
+                    leax      >FM11H0Name,pcr
+                    lda       #Devic+Objct
+                    os9       F$Link
+                    puls      a
+                    lbcs      FM11DDExit
+                    sta       IT.DRV,u
+                    suba      #4
+                    adda      #$B0
+                    pshs      a
+                    ldd       M$Name,u
+                    leax      d,u
+                    puls      a
+                    sta       1,x
+                    lbra      FM11DDCRC
 FM11DDStore         cmpa      IT.DRV,u
-                    beq       FM11DDUnlink
+                    lbeq      FM11DDUnlink
                     sta       IT.DRV,u
 * The modified resident descriptor must still be a valid OS-9 module.
-                    pshs      u
+FM11DDCRC           pshs      u
                     ldd       M$Size,u
                     subd      #3
                     tfr       d,y
@@ -40,7 +62,7 @@ FM11DDStore         cmpa      IT.DRV,u
                     pshs      a
                     tfr       s,u
                     os9       F$CRC
-                    bcs       FM11DDCRCError
+                    lbcs      FM11DDCRCError
                     ldx       3,s
                     ldd       M$Size,x
                     subd      #3
@@ -68,3 +90,4 @@ FM11DDBad           os9       F$UnLink
                     orcc      #Carry
                     rts
 FM11DDName          fcs       /DD/
+FM11H0Name          fcs       /H0/

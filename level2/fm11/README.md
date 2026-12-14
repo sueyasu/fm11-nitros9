@@ -109,7 +109,9 @@ Level 2 RBSuper uses twelve drive-table slots, retaining the previous
 floppy and HDD assignments. Slots 8..11 add the remaining floppy units.
 Both low-level drivers and RBSuper must be assembled with the same DrvCount.
 All nine geometry profiles for H0..H3 are available under /DD/SYS/MODULES.
-The additional descriptors are deliberately not loaded by default. For example,
+When booting from a floppy, no HDD descriptor is resident by default.
+When booting from HDD n, only /Hn (the boot model) is resident, together
+with /DD. Other physical HDD names are available for manual loading. For example,
 with an M2233B attached to physical HDD 1:
 
     load /dd/sys/modules/h1_m2233b_fm11
@@ -137,5 +139,9 @@ All eight physical floppy descriptors are resident in OS9Boot on every medium. N
 Rebuild the IPL, kernel track and OS9Boot together. Cobbler and OS9Gen
 must use the new /SYS/IPL and /SYS/BOOT assets and matching modules.
 Do not change the boot DIP while the bootstrap is executing.
-When booting a model other than the resident /H0 profile on H1..H3,
-select the correct model descriptor for H0 separately if needed.
+HDD bootfiles contain a model-specific H0 template, renamed to Hn and
+bound to slot 4+n during kernel initialization. Both /DD and /Hn have
+updated module CRCs. Cobbler omits source HDD aliases and appends the
+correct target template only for HDD destinations; OS9Gen uses the
+medium/model-specific bootlists. Load the actual geometry for every
+other HDD, independently of the boot model.

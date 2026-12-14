@@ -80,9 +80,6 @@ bootloc             rmb       3
                     ifne      fm11
 FMAssetPath         rmb       1
                     ifgt      Level-1
-FMTargetSlot        rmb       1
-                    endc
-                    ifgt      Level-1
 FM11BootSectors     equ       21                  Level 2 REL/Boot/Krn track
                     else
 FM11BootSectors     equ       17                  Level 1 boot track
@@ -251,10 +248,6 @@ L013C               sta       ,y+
                     lda       <devpath
                     os9       I$GetStt
                     lbcs      Bye
-                    ifgt      Level-1
-                    lda       <pathopts+(PD.DRV-PD.OPT),u
-                    sta       >FMTargetSlot,u
-                    endc
                     ldd       <pathopts+(PD.CYL-PD.OPT),u
                     std       <u0034,u            target cylinders
                     ldd       <pathopts+(PD.SCT-PD.OPT),u
@@ -696,7 +689,23 @@ FMWL2NameInRange    puls      d                   module-name offset
                     lbcs      FMWL2Exit
 
                     leax      >u057E,u
-                    tfr       x,y                 remember local header address
+* H0..H3 in the resident bootfile are boot-device aliases, not data
+* disk configuration. Rebuild the alias from the destination profile.
+                    lda       M$Type,x
+                    anda      #TypeMask
+                    cmpa      #Devic
+                    bne       FMWL2Select
+                    ldd       M$Name,x
+                    leay      d,x
+                    lda       ,y
+                    cmpa      #'H
+                    bne       FMWL2Select
+                    lda       1,y
+                    cmpa      #$B0
+                    blo       FMWL2Select
+                    cmpa      #$B3
+                    lbls      FMWL2Advance
+FMWL2Select         tfr       x,y                 remember local header address
                     lbsr      FMSelectDesc
                     pshs      y
                     cmpx      ,s
@@ -713,7 +722,7 @@ FMWL2NameInRange    puls      d                   module-name offset
                     addd      <DD.BSZ
                     std       <DD.BSZ
 
-                    ldd       <u0034+4,u
+FMWL2Advance        ldd       <u0034+4,u
                     addd      <u0034+14,u
                     std       <u0034+4,u
                     ldd       <u0034+6,u
@@ -765,7 +774,18 @@ FMWL2HaveChunk      sty       <u004B,u
 FMWL2Bad            orcc      #Carry
                     ldb       #E$Read
                     rts
-FMWL2Done           clrb
+FMWL2Done           lda       <u0034+12,u
+                    cmpa      #2
+                    bne       FMWL2DoneOK
+                    lbsr      FMSelH0Profile
+                    ldy       M$Size,x
+                    lda       <newbpath
+                    os9       I$Write
+                    bcs       FMWL2Exit
+                    tfr       y,d
+                    addd      <DD.BSZ
+                    std       <DD.BSZ
+FMWL2DoneOK         clrb
                     andcc     #^Carry
 FMWL2Exit           rts
                     endc
@@ -841,13 +861,11 @@ FMSelNameD          lda       1,y
 FMSelH0             lda       <u0034+12,u
                     cmpa      #2
                     lbne      FMSelDone
-                    ifgt      Level-1
-* Only replace /H0 geometry when the destination is physical HDD 0.
-                    lda       >FMTargetSlot,u
-                    cmpa      #4
-                    lbne      FMSelDone
-                    endc
-                    ldd       <u0034,u
+                    lbra      FMSelH0Geometry
+* Separate entry for the Level 2 writer, which appends a fresh alias
+* regardless of the target physical unit number.
+FMSelH0Profile      pshs      d,y
+FMSelH0Geometry     ldd       <u0034,u
                     cmpd      #157
                     lbeq      FMSelH0_157
                     cmpd      #315
