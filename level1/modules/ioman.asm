@@ -1025,7 +1025,7 @@ UserCallReturn      rts                 ; return open/create status
 * Open/Create from System
 ISysCall            pshs      b         ; save call selector
                     ldb       R$A,u     ; get access mode
-                    bsr       AllcPDsc  ; allocate and initialize path descriptor
+                    lbsr       AllcPDsc  ; allocate and initialize path descriptor
                     bcs       RestoreCallRet ; return if descriptor allocation failed
                     puls      b         ; restore call selector
                     lbsr      CallFMgr  ; dispatch open/create to file manager
@@ -1039,7 +1039,7 @@ RestoreCallRet      puls      pc,a      ; discard saved call selector and return
 * Make Directory
 IMakDir             pshs      b         ; save make-directory call selector
                     ldb       #DIR.+WRITE. ; force directory write mode
-AllocCallFMgr       bsr       AllcPDsc  ; allocate path descriptor for directory/file operation
+AllocCallFMgr       lbsr       AllcPDsc  ; allocate path descriptor for directory/file operation
                     bcs       RestoreCallRet ; return if allocation failed
                     puls      b         ; restore file manager call selector
                     lbsr      CallFMgr  ; dispatch request to file manager
@@ -1055,7 +1055,7 @@ CleanupPathDesc     pshs      b,cc      ; preserve status while cleaning path de
 IChgDir             pshs      b         ; save change-directory call selector
                     ldb       R$A,u     ; get requested access mode
                     orb       #DIR.     ; force directory mode
-                    bsr       AllcPDsc  ; allocate path descriptor for target directory
+                    lbsr       AllcPDsc  ; allocate path descriptor for target directory
                     bcs       RestoreCallRet ; return if allocation failed
                     puls      b         ; restore file manager call selector
                     lbsr      CallFMgr  ; ask file manager to change directory
@@ -1127,7 +1127,7 @@ FM11DirRefDone      rts
 
 IDelete             pshs      b         ; save delete call selector
                     ldb       #WRITE.   ; delete requires write access
-                    bra       AllocCallFMgr ; allocate descriptor and call file manager
+                    lbra       AllocCallFMgr ; allocate descriptor and call file manager
 
 IDeletX
                   IFEQ    Level-1
@@ -1137,7 +1137,7 @@ IDeletX
                   ENDC
                     pshs      b         ; save file manager delete-entry selector
                     ldb       R$A,u     ; get caller's access mode/path context
-                    bra       AllocCallFMgr ; allocate descriptor and dispatch delete
+                    lbra       AllocCallFMgr ; allocate descriptor and dispatch delete
 
 * Allocate path descriptor
 * Entry:
