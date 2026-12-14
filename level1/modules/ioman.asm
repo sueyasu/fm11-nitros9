@@ -128,6 +128,15 @@ ClrLoop             clr       ,x+       ; clear a byte
                     stx       <D.Poll   ; save polling vector
                     leay      <IOCalls,pcr ; point to I/O service vector table
                     os9       F$SSvc    ; install I/O system calls
+                  IFEQ    Level-1
+                  IFNE    fm11
+* The resident bootfile has been validated by LoadBoot before IOCall
+* enters IOMan. Bind the boot descriptors here, before IOCall retries
+* the first I$ChgDir. The routine lives outside the fixed boottrack.
+                    lbsr      FM11BindDD
+                    lbcs      Crash
+                  ENDC
+                  ENDC
                     rts                 ; return to kernel initialization
 
 ******************************
@@ -2273,6 +2282,12 @@ ClearCurQueuePrev
                     clr       P$IOQP,u  ; clear this process previous link
                   ENDC
 IOQueueReturn       rts                 ; return I/O queue status
+
+                  IFEQ    Level-1
+                  IFNE    fm11
+                    use       modules/bootdd.asm
+                  ENDC
+                  ENDC
 
                     emod
 eom                 equ       *
