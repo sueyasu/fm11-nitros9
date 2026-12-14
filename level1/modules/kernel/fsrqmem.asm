@@ -206,10 +206,38 @@ FSrqmemJoin         equ       *         ; define assembler symbol
                     bhi       FSrqmemPgMrkrStrtn ; if Y (end) is higher than X (start), continue looking
                     comb                ; else set the carry
                     ldb       #E$NoRAM  ; load the "no system RAM" error
+                  IFNE    fm11
+                    lbra      FSrqmemExit ; additional DAT checks extend the branch
+                  ELSE
                     bra       FSrqmemExit ; and branch to return
+                  ENDC
 
 FSrqmemPgMrkrStrtn  lda       ,-y       ; get the page marker (starting at the end of the system free memory map)
                     bne       FSrqmemNumPgsReq ; branch if it's not zero (the page is allocated, so test the next lower one)
+                  IFNE    fm11
+* A dynamically linked system module can occupy a DAT slot whose
+* SMAP pages are all zero. FAllimgTarget accepts only DAT.Free or
+* a physical block marked exactly RAMinUse. Apply the same test
+* here, before including a page in the candidate contiguous run.
+* Keep the page map unchanged: unlinking the module makes its slot
+* available again without any special SMAP maintenance.
+                    pshs      b,x
+                    tfr       y,d       ; low byte = page index (SMAP is page-aligned)
+                    andb      #$E0
+                    lsrb
+                    lsrb
+                    lsrb
+                    lsrb                ; B = DAT slot * 2
+                    ldx       <D.SysDAT
+                    ldd       b,x
+                    cmpd      #DAT.Free
+                    beq       FM11SRqPageOK
+                    ldx       <D.BlkMap
+                    lda       d,x
+                    cmpa      #RAMinUse
+FM11SRqPageOK       puls      b,x       ; preserve count, lower bound and Z
+                    bne       FSrqmemNumPgsReq ; skip incompatible page, reset run
+                  ENDC
                     decb                ; found 1 page, decrement the number of pages we need to allocate
                     bne       FSrqmemJoin ; branch if we still more pages needed to see if we can get more
                     sty       ,s        ; here, we've found all of the free contiguous pages, so save the pointer
