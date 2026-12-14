@@ -817,7 +817,6 @@ FMSelectDesc        pshs      d,y
                     lda       ,y
                     cmpa      #$44                'D'
                     beq       FMSelNameD
-                    ifeq      Level-1
                     cmpa      #$48                'H'
                     lbne      FMSelDone
                     lda       1,y
@@ -825,6 +824,7 @@ FMSelectDesc        pshs      d,y
                     lbeq      FMSelH0
                     lbra      FMSelDone
 FMSelNameD          lda       1,y
+                    ifeq      Level-1
                     cmpa      #$B0                '0' with FCS high bit
                     lbeq      FMSelD0
                     cmpa      #$B1
