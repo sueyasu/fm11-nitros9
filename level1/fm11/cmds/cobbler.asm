@@ -690,8 +690,8 @@ FMWL2NameInRange    puls      d                   module-name offset
                     lbcs      FMWL2Exit
 
                     leax      >u057E,u
-* H0..H3 in the resident bootfile are boot-device aliases, not data
-* disk configuration. Rebuild the alias from the destination profile.
+* H0..H3 in the resident bootfile may be the default or a boot alias.
+* Rebuild exactly one HDD descriptor from the destination profile.
                     lda       M$Type,x
                     anda      #TypeMask
                     cmpa      #Devic
@@ -775,11 +775,16 @@ FMWL2HaveChunk      sty       <u004B,u
 FMWL2Bad            orcc      #Carry
                     ldb       #E$Read
                     rts
+* Always generate one HDD descriptor, never copy a source Hn alias.
+* Floppy bootfiles retain the historical M2233B H0 default.
+* HDD bootfiles retain the target-model H0 template, bound to Hn at boot.
 FMWL2Done           lda       <u0034+12,u
                     cmpa      #2
-                    bne       FMWL2DoneOK
+                    bne       FMWL2DefaultH0
                     lbsr      FMSelH0Profile
-                    ldy       M$Size,x
+                    bra       FMWL2WriteH0
+FMWL2DefaultH0      leax      >FM11H0_M2233,pcr
+FMWL2WriteH0        ldy       M$Size,x
                     lda       <newbpath
                     os9       I$Write
                     lbcs      FMWL2Exit
