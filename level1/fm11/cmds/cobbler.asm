@@ -817,6 +817,7 @@ FMSelectDesc        pshs      d,y
                     lda       ,y
                     cmpa      #$44                'D'
                     beq       FMSelNameD
+                    ifeq      Level-1
                     cmpa      #$48                'H'
                     lbne      FMSelDone
                     lda       1,y
@@ -832,6 +833,7 @@ FMSelNameD          lda       1,y
                     lbeq      FMSelD2
                     cmpa      #$B3
                     lbeq      FMSelD3
+                    endc
                     cmpa      #$C4                'D' with FCS high bit
                     lbeq      FMSelDD
                     lbra      FMSelDone
@@ -878,6 +880,7 @@ FMSelH0_315         leax      >FM11H0_M2230,pcr
                     leax      >FM11H0_M2235,pcr
                     lbra      FMSelDone
 
+                    ifeq      Level-1
 FMSelD0             lda       <u0034+12,u
                     cmpa      #2
                     lbeq      FMSelDone
@@ -918,6 +921,7 @@ FMSelD3             lda       <u0034+12,u
                     lbra      FMSelDone
 FMSelD3_2D          leax      >FM11D3_2D,pcr
                     lbra      FMSelDone
+                    endc
 FMSelDD             lda       <u0034+12,u
                     cmpa      #2
                     lbeq      FMSelDD_HD
@@ -1388,6 +1392,7 @@ FMRAReadFail        pshs      b
 * only the logical descriptors needed to generate a target-profile OS9Boot.
 ********************************************************************
                     ifne      fm11
+                    ifeq      Level-1
 FM11D0_2D
                     use       cobbler-d0-2d.asm
 FM11D1_2D
@@ -1396,8 +1401,10 @@ FM11D2_2D
                     use       cobbler-d2-2d.asm
 FM11D3_2D
                     use       cobbler-d3-2d.asm
+                    endc
 FM11DD_2D
                     use       cobbler-dd-2d.asm
+                    ifeq      Level-1
 FM11D0_2HD
                     use       cobbler-d0-2hd.asm
 FM11D1_2HD
@@ -1406,6 +1413,7 @@ FM11D2_2HD
                     use       cobbler-d2-2hd.asm
 FM11D3_2HD
                     use       cobbler-d3-2hd.asm
+                    endc
 FM11DD_2HD
                     use       cobbler-dd-2hd.asm
 FM11H0_M2231

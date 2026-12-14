@@ -161,8 +161,7 @@ build_model() {
     for module in \
         krnp2 fm11trampmod ioman init_fm11 rbf rbsuper \
         llfm11 llfm11hd "dd_${MODEL}_fm11" "h0_${MODEL}_fm11" \
-        d0_fm11 d1_fm11 d2_fm11 d3_fm11 \
-        md0_fm11 md1_fm11 nd0_fm11 nd1_fm11 \
+        md0_fm11 md1_fm11 md2_fm11 md3_fm11 nd0_fm11 nd1_fm11 nd2_fm11 nd3_fm11 \
         scf fm11console term_fm11 \
         fm11serial t1_fm11 clock clock2_soft sysgo \
         pipeman piper pipe shell
@@ -209,10 +208,6 @@ build_model() {
 
     os9 makdir "$RBF,SYS"
     os9 makdir "$RBF,SYS/MODULES"
-    for module in md2_fm11 md3_fm11 nd2_fm11 nd3_fm11; do
-        os9 copy -o=0 "$OUT/$module" "$RBF,SYS/MODULES/$module"
-        os9 attr "$RBF,SYS/MODULES/$module" -e -pe >/dev/null
-    done
     for model in m2230b m2231b m2232b m2233b m2234b m2235b m2241b m2242b m2243b; do
         for unit in 0 1 2 3; do
             module="h${unit}_${model}_fm11"
