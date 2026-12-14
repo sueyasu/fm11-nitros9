@@ -762,7 +762,23 @@ AttachCheckModes    ldx       V$DESC,u  ; get desc ptr in X
                     ldb       #E$BMode  ; else bad mode
                     lbra      AttachErrorDetach ; and return
 
-AttIncUsers         inc       V$USRS,u  ; else inc user count
+AttIncUsers
+                  IFGT    Level-1
+                  IFNE    fm11
+* A live device table entry owns one system-task link to each of its
+* three modules. I$ChgDir can retain a device without retaining a
+* separate module link; F$Fork also inherits directory pointers.
+* Drop only the temporary links acquired for a repeated attach.
+                    tst       V$USRS,u
+                    beq       FM11FirstAttach
+                    pshs      u
+                    ldx       V$DESC,u
+                    lbsr      UnlinkDeviceModules
+                    puls      u
+FM11FirstAttach
+                  ENDC
+                  ENDC
+                    inc       V$USRS,u  ; else inc user count
                     bne       AttachReturnSuccess ; if not zero, continue
                     dec       V$USRS,u  ; else bump back to 255
 AttachReturnSuccess ldx       <CALLREGS,s ; reload caller register stack pointer
@@ -787,9 +803,18 @@ IDetach             ldu       R$U,u     ; get device table entry from caller's U
 *** BUG FIX
 DetachCheckUsers    lda       #$FF      ; load saturated user-count value
                     cmpa      V$USRS,u  ; test whether user count is pinned at 255
-                    beq       DetachWakeAndReturn ; leave shared device attached when count is saturated
+                    lbeq      DetachWakeAndReturn ; leave shared device attached when count is saturated
                     dec       V$USRS,u  ; drop one user reference
-                    bne       DetachUnlinkModules ; unlink modules while other users remain
+                  IFGT    Level-1
+                  IFNE    fm11
+* Keep the device's system-task mappings until its last user detaches.
+                    lbne      DetachWakeAndReturn
+                  ELSE
+                    lbne      DetachUnlinkModules
+                  ENDC
+                  ELSE
+                    lbne      DetachUnlinkModules
+                  ENDC
 IDetach2            ldx       <D.Init   ; get init module pointer
                     ldb       DevCnt,x  ; get device table entry count
                     pshs      u,b       ; save current device table entry and scan count
@@ -908,7 +933,14 @@ DetachClearDev      puls      u,b       ; restore device entry pointer and scan 
                     clr       V$DESC,u  ; clear out descriptor
                     clr       V$DESC+1,u ; clear descriptor pointer low byte
                     clr       V$USRS,u  ; and users
-DetachUnlinkModules
+DetachUnlinkModules lbsr      UnlinkDeviceModules
+DetachWakeAndReturn lbsr      WakeNextIOQueue ; wake next process waiting in I/O queue
+                    clrb                ; report successful detach
+                    rts                 ; return to caller
+
+* Release one set of module links in the owning system process.
+* X = descriptor, U = device table entry (or temporary attach entry).
+UnlinkDeviceModules
                   IFGT    Level-1
                   IFNE    H6309
                     ldw       <D.Proc   ; get cur process dsc ptr
@@ -934,8 +966,6 @@ DetachUnlinkModules
                     std       <D.Proc
                   ENDC
                   ENDC
-DetachWakeAndReturn lbsr      WakeNextIOQueue ; wake next process waiting in I/O queue
-                    clrb                ; report successful detach
                     rts                 ; return to caller
 
 
