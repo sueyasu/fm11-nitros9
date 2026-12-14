@@ -164,6 +164,25 @@ FExitPathOpen       lda       ,y+       ; path open?
 FExitTarget2        decb                ; done?
                     bne       FExitPathOpen ; no, continue looking
 
+                  IFNE    fm11
+* Release the directory references of X (not necessarily D.Proc:
+* failed forks also call FExitTarget). Clear each before detaching.
+                    pshs      x
+                    ldu       <P$DIO,x
+                    clr       <P$DIO,x
+                    clr       <P$DIO+1,x
+                    cmpu      #0
+                    beq       FM11ExitCXD
+                    os9       I$Detach
+FM11ExitCXD         ldx       ,s
+                    ldu       <P$DIO+6,x
+                    clr       <P$DIO+6,x
+                    clr       <P$DIO+7,x
+                    cmpu      #0
+                    beq       FM11ExitDirsDone
+                    os9       I$Detach
+FM11ExitDirsDone    puls      x
+                  ENDC
 * Clean up memory process had
                     clra                ; get starting block
                     ldb       P$PagCnt,x ; get page count

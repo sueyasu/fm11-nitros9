@@ -1068,6 +1068,13 @@ IChgDir             pshs      b         ; save change-directory call selector
                     bitb      #PWRIT.+PREAD.+UPDAT. ; test data-directory mode bits
                   ENDC
                     beq       IChgExec  ; skip data directory update if no data mode bits set
+                  IFGT    Level-1
+                  IFNE    fm11
+                    leax      <P$DIO,u
+                    bsr       FM11ChangeDirRef
+                    bra       IChgExec
+                  ENDC
+                  ENDC
                     ldx       PD.DEV,y  ; get our device table entry ptr
                     stx       <P$DIO,u  ; save as I/O ptr in process dsc.
                     inc       V$USRS,x  ; bump up # of users
@@ -1080,13 +1087,43 @@ IChgExec
                     bitb      #PEXEC.+EXEC. ; test execution-directory mode bits
                   ENDC
                     beq       ChgDirCleanupOk ; not Exec dir, exit w/o error
+                  IFGT    Level-1
+                  IFNE    fm11
+                    leax      <P$DIO+6,u
+                    bsr       FM11ChangeDirRef
+                    bra       ChgDirCleanupOk
+                  ENDC
+                  ENDC
                     ldx       PD.DEV,y  ; get our device table entry ptr
                     stx       <P$DIO+6,u ; save as Exec dir I/O Ptr in process dsc.
                     inc       V$USRS,x  ; bump up # of users
                     bne       ChgDirCleanupOk ; if we max out at 255, leave at 255
                     dec       V$USRS,x  ; keep saturated user count at 255
 ChgDirCleanupOk     clrb                ; report successful directory change
-                    bra       CleanupPathDesc ; close temporary path descriptor
+                    lbra      CleanupPathDesc ; close temporary path descriptor
+
+                  IFGT    Level-1
+                  IFNE    fm11
+* X points to CWD/CXD device field, Y to the attached temporary path.
+* Retain the new device before dropping the old one. Same-device changes
+* require no new reference. Preserve process and path pointers.
+FM11ChangeDirRef    ldd       PD.DEV,y
+                    cmpd      ,x
+                    beq       FM11DirRefDone
+                    pshs      u,y
+                    ldu       ,x
+                    std       ,x
+                    tfr       d,x
+                    inc       V$USRS,x
+                    bne       FM11DirRefRelease
+                    dec       V$USRS,x
+FM11DirRefRelease   cmpu      #0
+                    beq       FM11DirRefRestore
+                    os9       I$Detach
+FM11DirRefRestore   puls      u,y
+FM11DirRefDone      rts
+                  ENDC
+                  ENDC
 
 IDelete             pshs      b         ; save delete call selector
                     ldb       #WRITE.   ; delete requires write access
