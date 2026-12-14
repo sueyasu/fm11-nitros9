@@ -81,7 +81,7 @@ DOROLL              set       0
 tylg                set       Prgrm+Objct
 atrv                set       ReEnt+rev
 rev                 set       $00
-edition             set       27
+edition             set       28
 
                     mod       eom,name,tylg,atrv,start,size
 
@@ -169,6 +169,7 @@ optbuf              rmb       256
 numbuf              rmb       32
 fdtbuf1             rmb       3
 fdtbuf2             rmb       9924
+FormatDrive         rmb       1                   physical drive slot from SS.Opt
 u297E               rmb       451
 size                equ       .
 
@@ -324,6 +325,9 @@ Geometry            leax      >optbuf,u           status packet address
                     clrb                          SS.OPT function
                     os9       I$GetStt            get status packet
                     lbcs      Exit                exit if error
+* Save the actual drive slot before optbuf is reused for formatting.
+                    ldb       PD.DRV-PD.OPT,x
+                    stb       >FormatDrive,u
                     ldb       PD.SID-PD.OPT,x     number of surfaces
                     stb       <numsides           save it
                     ldb       PD.SToff-PD.OPT,x   get track/sector offset values
@@ -1510,6 +1514,10 @@ L05D3               addd      ,x++
                     cmpx      ,s
                     bcs       L05D3
                     leas      $02,s
+* Distinguish different physical units formatted with the same name
+* in the same minute. Preserve the existing 16-bit disk ID format.
+                    addb      >FormatDrive,u
+                    adca      #0
                     std       >LSN0+DD.DSK,u      save disk ID
 
                     lda       IsDragon,u          Do we need to fixup for dragon ?
