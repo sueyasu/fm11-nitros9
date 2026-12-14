@@ -145,3 +145,13 @@ updated module CRCs. Cobbler omits source HDD aliases and appends the
 correct target template only for HDD destinations; OS9Gen uses the
 medium/model-specific bootlists. Load the actual geometry for every
 other HDD, independently of the boot model.
+
+## System logical memory diagnostic
+
+`SMap` is installed in `/DD/CMDS` on Level 2 floppy and HDD images for both CPUs.
+It reads the system page map via `F$CpyMem`, without modifying kernel memory.
+Each character is a 256-byte page: `_` free, `U` occupied (including reserved
+RAM), `.` not RAM. The summary shows decimal page counts and hexadecimal byte
+counts, including the largest contiguous free run. The eight raw system DAT
+entries follow in logical-slot order. The snapshot includes resources used by
+SMap itself; page map and DAT are separate reads, not an atomic snapshot.

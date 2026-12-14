@@ -122,6 +122,7 @@ build_one() {
     build "$ROOT/level2/cmds/mdir.asm"             mdir
     build "$ROOT/level2/cmds/mfree.asm"            mfree
     build "$ROOT/level2/cmds/mmap.asm"             mmap
+    build "$ROOT/level2/fm11/cmds/smap.asm"        smap
     build "$ROOT/level2/cmds/pmap.asm"             pmap
     build "$ROOT/level2/cmds/proc.asm"             proc
 
@@ -181,7 +182,7 @@ build_one() {
         build deiniz deldir devs dmode dump echo ident iniz link \
         mdir merge prompt rename save setime tee touch tsmon verify \
         dirsort binex exbin disasm edit more dcheck backup pwd pxd minted ded \
-        dmem mfree mmap pmap proc format
+        dmem mfree mmap smap pmap proc format
     do
         case "$cmd" in
             copy)   diskname=Copy ;;
@@ -229,6 +230,7 @@ build_one() {
             dmem)   diskname=DMem ;;
             mfree)  diskname=MFree ;;
             mmap)   diskname=MMap ;;
+            smap)   diskname=SMap ;;
             pmap)   diskname=PMap ;;
             proc)   diskname=Proc ;;
             format) diskname=Format ;;

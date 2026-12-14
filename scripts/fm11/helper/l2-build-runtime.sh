@@ -173,6 +173,7 @@ build_one() {
     build "$ROOT/level2/cmds/mdir.asm"             mdir
     build "$ROOT/level2/cmds/mfree.asm"            mfree
     build "$ROOT/level2/cmds/mmap.asm"             mmap
+    build "$ROOT/level2/fm11/cmds/smap.asm"        smap
     build "$ROOT/level2/cmds/pmap.asm"             pmap
     build "$ROOT/level2/cmds/proc.asm"             proc
 

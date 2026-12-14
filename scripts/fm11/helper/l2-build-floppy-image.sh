@@ -69,7 +69,7 @@ build_media() {
         dirsort:DirSort binex:Binex exbin:Exbin disasm:Disasm edit:Edit \
         more:More dcheck:DCheck backup:Backup pwd:Pwd pxd:Pxd \
         minted:MinTED ded:dEd \
-        dmem:DMem mfree:MFree mmap:MMap pmap:PMap proc:Proc \
+        dmem:DMem mfree:MFree mmap:MMap smap:SMap pmap:PMap proc:Proc \
         format:Format cobbler:Cobbler os9gen:OS9Gen
     do
         src=${item%%:*}
@@ -95,7 +95,7 @@ build_media() {
         makdir del attr list free build deiniz deldir devs dmode dump echo \
         error help ident iniz link mdir merge prompt rename save setime tee \
         touch tsmon verify dirsort binex exbin disasm edit more dcheck backup \
-        pwd pxd minted ded dmem mfree mmap pmap proc format cobbler os9gen
+        pwd pxd minted ded dmem mfree mmap smap pmap proc format cobbler os9gen
 
     # The standard SYS data comes from Level 1, but the message of the day
     # should identify the actual system image.

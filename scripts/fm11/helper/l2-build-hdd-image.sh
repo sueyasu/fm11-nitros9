@@ -119,6 +119,7 @@ build_cpu() {
     build "$ROOT/level2/cmds/mdir.asm"             mdir
     build "$ROOT/level2/cmds/mfree.asm"            mfree
     build "$ROOT/level2/cmds/mmap.asm"             mmap
+    build "$ROOT/level2/fm11/cmds/smap.asm"        smap
     build "$ROOT/level2/cmds/pmap.asm"             pmap
     build "$ROOT/level2/cmds/proc.asm"             proc
 
@@ -197,7 +198,7 @@ build_model() {
         dirsort:DirSort binex:Binex exbin:Exbin disasm:Disasm edit:Edit \
         more:More dcheck:DCheck backup:Backup pwd:Pwd pxd:Pxd \
         minted:MinTED ded:dEd \
-        dmem:DMem mfree:MFree mmap:MMap pmap:PMap proc:Proc \
+        dmem:DMem mfree:MFree mmap:MMap smap:SMap pmap:PMap proc:Proc \
         format:Format cobbler:Cobbler os9gen:OS9Gen
     do
         src=${item%%:*}
