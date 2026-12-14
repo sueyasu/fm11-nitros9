@@ -6,7 +6,7 @@ ROOT=$(CDPATH= cd -- "$DIR/../../.." && pwd)
 FM="$ROOT/level2/fm11"
 
 usage() {
-    echo "usage: $0 6809|6309|all" >&2
+    echo "usage: $0 6809|6309|all [listings]" >&2
     exit 2
 }
 
@@ -46,6 +46,12 @@ build_one() {
 --includedir=$ROOT/level1/cmds \
 -Dfm11=1 -DH6309=$H6309 -DUserMemLimit=64768 -DDrvCount=12 \
 -DNOS9VER=$NOS9VER -DNOS9MAJ=$NOS9MAJ -DNOS9MIN=$NOS9MIN"
+
+    if [ "$MODE" = listings ]; then
+        . "$DIR/list-module.sh"
+        fm11_list_module "$ROOT/level1/modules/ioman.asm" ioman
+        return
+    fi
 
     build() {
         src=$1
@@ -203,6 +209,9 @@ build_one() {
         printf '  %-12s %s bytes\n' "$f:" "$size"
     done
 }
+
+MODE=${2:-normal}
+case "$MODE" in normal|listings) ;; *) usage ;; esac
 
 case "${1:-}" in
     6809|6309)

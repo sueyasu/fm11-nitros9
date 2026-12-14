@@ -155,3 +155,19 @@ RAM), `.` not RAM. The summary shows decimal page counts and hexadecimal byte
 counts, including the largest contiguous free run. The eight raw system DAT
 entries follow in logical-slot order. The snapshot includes resources used by
 SMap itself; page map and DAT are separate reads, not an atomic snapshot.
+
+## Kernel and IOMan assembly listings
+
+After building a Level 2 image, run from the repository root:
+
+    scripts/fm11/build-listings.sh 6809
+
+Use `6309` or `all` for other CPU selections. For an HDD image build,
+pass `hdd` as the second argument (the default is `floppy`). The listings
+`krn.lst`, `krnp2.lst` and `ioman.lst` are written to the corresponding
+`level2/fm11/build-core-<CPU>/` directory. The normal build flags are reused;
+each temporary reassembled module must match the existing binary byte for
+byte before its listing is published. Use the same source revision and
+NOS9VER/NOS9MAJ/NOS9MIN settings as the original image build. No existing
+binary or disk image is modified. Listings report assembly addresses/offsets,
+not necessarily the runtime logical address of a relocated module.

@@ -5,7 +5,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 FM="$ROOT/level2/fm11"
 
 usage() {
-    echo "usage: $0 6809|6309|all" >&2
+    echo "usage: $0 6809|6309|all [listings]" >&2
     exit 2
 }
 
@@ -39,8 +39,10 @@ build_one() {
     esac
 
     OUT="$FM/build-core-$CPU"
-    rm -rf "$OUT"
-    mkdir -p "$OUT"
+    if [ "$MODE" != listings ]; then
+        rm -rf "$OUT"
+        mkdir -p "$OUT"
+    fi
 
     NOS9VER=${NOS9VER:-0}
     NOS9MAJ=${NOS9MAJ:-0}
@@ -59,6 +61,13 @@ build_one() {
 --includedir=$ROOT/level1/modules/kernel \
 -Dfm11=1 -DH6309=$H6309 -DUserMemLimit=64768 \
 -DNOS9VER=$NOS9VER -DNOS9MAJ=$NOS9MAJ -DNOS9MIN=$NOS9MIN"
+
+    if [ "$MODE" = listings ]; then
+        . "$ROOT/scripts/fm11/helper/list-module.sh"
+        fm11_list_module "$ROOT/level2/modules/kernel/krn.asm" krn
+        fm11_list_module "$ROOT/level2/modules/kernel/krnp2.asm" krnp2
+        return
+    fi
 
     # shellcheck disable=SC2086
     $ASBASE --format=raw --output="$OUT/ipl-hd.bin" "$FM/ipl/ipl_hdd.asm"
@@ -197,6 +206,9 @@ build_one() {
     echo "  kernel 2HD:   $TRACK2HDSIZE bytes"
     echo "  kernel HDD:   $TRACKHDSIZE bytes"
 }
+
+MODE=${2:-normal}
+case "$MODE" in normal|listings) ;; *) usage ;; esac
 
 case "${1:-}" in
     6809|6309)

@@ -42,7 +42,9 @@ build_cpu() {
         *) usage ;;
     esac
 
-    "$DIR/l2-build-runtime.sh" "$CPU"
+    if [ "$MODELSEL" != listings ]; then
+        "$DIR/l2-build-runtime.sh" "$CPU"
+    fi
     OUT="$FM/build-core-$CPU"
 
     NOS9VER=${NOS9VER:-0}
@@ -62,6 +64,12 @@ build_cpu() {
 --includedir=$ROOT/level1/modules/kernel \
 -Dfm11=1 -DH6309=$H6309 -DDrvCount=12 \
 -DNOS9VER=$NOS9VER -DNOS9MAJ=$NOS9MAJ -DNOS9MIN=$NOS9MIN"
+
+    if [ "$MODELSEL" = listings ]; then
+        . "$DIR/list-module.sh"
+        fm11_list_module "$ROOT/level1/modules/ioman.asm" ioman
+        return
+    fi
 
     build() {
         src=$1
@@ -271,12 +279,14 @@ build_model() {
     echo "  HDD:      $HDD ($ACTUAL bytes)"
 }
 
-need_tool lwasm
-need_tool os9
-need_tool python3
-
 CPUSEL=${1:-}
 MODELSEL=${2:-m2233b}
+
+need_tool lwasm
+if [ "$MODELSEL" != listings ]; then
+    need_tool os9
+    need_tool python3
+fi
 
 case "$CPUSEL" in
     6809|6309) build_cpu "$CPUSEL" "$MODELSEL" ;;
