@@ -41,15 +41,15 @@ ALL_CMDS="$CORE_CMDS $EXTRA_CMDS"
 # OS9Gen source modules installed under /SYS/MODULES.  Both logical-drive
 # profiles are retained on every system disk so either 2D or 2HD target media
 # can be generated regardless of the profile used to boot the running system.
-BOOT_MODULES_COMMON="ioman rbf rbsuper scf fm11serial fm11console term_fm11 t1_fm11 pipeman piper pipe llfm11 md0_fm11 md1_fm11 nd0_fm11 nd1_fm11 llfm11hd fm11clock clock2_soft sysgo"
+BOOT_MODULES_COMMON="ioman rbf rbsuper scf fm11serial fm11console term_fm11 t1_fm11 pipeman piper pipe llfm11 md0_fm11 md1_fm11 md2_fm11 md3_fm11 nd0_fm11 nd1_fm11 nd2_fm11 nd3_fm11 llfm11hd fm11clock clock2_soft sysgo"
 # h0_m2233b_fm11 is the default M2233B descriptor.  Keep it separate from the
 # alternate H0 descriptors so its two roles are explicit: it is resident in
 # the standard OS9Boot and is also always stored in /SYS/MODULES for OS9Gen.
 HDD_MODULE_DEFAULT="h0_m2233b_fm11"
 HDD_MODULE_ALTERNATES="h0_m2231b_fm11 h0_m2230b_fm11 h0_m2232b_fm11 h0_m2234b_fm11 h0_m2235b_fm11 h0_m2241b_fm11 h0_m2242b_fm11 h0_m2243b_fm11"
 HDD_DD_MODULES="dd_m2231b_fm11 dd_m2230b_fm11 dd_m2232b_fm11 dd_m2233b_fm11 dd_m2234b_fm11 dd_m2235b_fm11 dd_m2241b_fm11 dd_m2242b_fm11 dd_m2243b_fm11"
-BOOT_MODULES_2D="d0_fm11 dd_fm11 d1_fm11 d2_fm11 d3_fm11"
-BOOT_MODULES_2HD="d0_2hd_fm11 dd_2hd_fm11 d1_2hd_fm11 d2_2hd_fm11 d3_2hd_fm11"
+BOOT_MODULES_2D="dd_fm11"
+BOOT_MODULES_2HD="dd_2hd_fm11"
 BOOT_MODULES="$BOOT_MODULES_COMMON $HDD_MODULE_DEFAULT $HDD_MODULE_ALTERNATES $HDD_DD_MODULES $BOOT_MODULES_2D $BOOT_MODULES_2HD"
 
 for f in $ALL_CMDS; do
@@ -285,7 +285,7 @@ make_2d() {
     size=$(wc -c < "$rbf" | tr -d ' ')
     [ "$size" -eq $((rbf_sectors*SECTOR)) ] || { echo "2D RBF image size error: $size" >&2; exit 1; }
     echo "Created editable ToolShed image: $rbf ($size bytes)"
-    echo "  profile: /D0=/MD0 /D1=/MD1 /D2=/ND0 /D3=/ND1"
+    echo "  profile: /DD = DIP-selected 2D drive"
 }
 
 make_2hd() {
@@ -298,7 +298,7 @@ make_2hd() {
     size=$(wc -c < "$rbf" | tr -d ' ')
     [ "$size" -eq $((rbf_sectors*SECTOR)) ] || { echo "2HD RBF image size error: $size" >&2; exit 1; }
     echo "Created editable ToolShed image: $rbf ($size bytes)"
-    echo "  profile: /D0=/ND0 /D1=/ND1 /D2=/MD0 /D3=/MD1"
+    echo "  profile: /DD = DIP-selected 2HD drive"
 }
 
 case "$MODE" in

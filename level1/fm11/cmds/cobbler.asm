@@ -795,10 +795,8 @@ FMWL2Exit           rts
 * FMWriteBootFile
 *
 * Level 1 keeps the resident OS9Boot image between D.BTLO and D.BTHI.
-* Copy it module by module, replacing only the five logical floppy
-* descriptors with the versions required by the target media profile.
-* This preserves the running system's kernel/managers/drivers while making
-* /D0-/D3 and /DD correct for a 2D or 2HD target independently of /DD.
+* Copy it module by module, substituting DD and (for HDD targets) H0.
+* Physical MD0..3 and ND0..3 descriptors are independent of boot media.
 ********************************************************************
                     ifeq      Level-1
 FMWriteBootFile     ldx       >D.BTLO
@@ -831,7 +829,7 @@ FMWBExit            rts
                     endc
 
 * Input X = resident module.  Return X = module to write.
-* Exact FM-11 boot descriptors D0/D1/D2/D3/DD/H0 are replaced for the target media.
+* DD and H0 are substituted for the target media.
 FMSelectDesc        pshs      d,y
                     ldd       M$Name,x
                     leay      d,x
@@ -845,16 +843,6 @@ FMSelectDesc        pshs      d,y
                     lbeq      FMSelH0
                     lbra      FMSelDone
 FMSelNameD          lda       1,y
-                    ifeq      Level-1
-                    cmpa      #$B0                '0' with FCS high bit
-                    lbeq      FMSelD0
-                    cmpa      #$B1
-                    lbeq      FMSelD1
-                    cmpa      #$B2
-                    lbeq      FMSelD2
-                    cmpa      #$B3
-                    lbeq      FMSelD3
-                    endc
                     cmpa      #$C4                'D' with FCS high bit
                     lbeq      FMSelDD
                     lbra      FMSelDone
@@ -899,48 +887,6 @@ FMSelH0_315         leax      >FM11H0_M2230,pcr
                     leax      >FM11H0_M2235,pcr
                     lbra      FMSelDone
 
-                    ifeq      Level-1
-FMSelD0             lda       <u0034+12,u
-                    cmpa      #2
-                    lbeq      FMSelDone
-                    ldd       <u0034,u
-                    cmpd      #40
-                    lbeq      FMSelD0_2D
-                    leax      >FM11D0_2HD,pcr
-                    lbra      FMSelDone
-FMSelD0_2D          leax      >FM11D0_2D,pcr
-                    lbra      FMSelDone
-FMSelD1             lda       <u0034+12,u
-                    cmpa      #2
-                    lbeq      FMSelDone
-                    ldd       <u0034,u
-                    cmpd      #40
-                    lbeq      FMSelD1_2D
-                    leax      >FM11D1_2HD,pcr
-                    lbra      FMSelDone
-FMSelD1_2D          leax      >FM11D1_2D,pcr
-                    lbra      FMSelDone
-FMSelD2             lda       <u0034+12,u
-                    cmpa      #2
-                    lbeq      FMSelDone
-                    ldd       <u0034,u
-                    cmpd      #40
-                    lbeq      FMSelD2_2D
-                    leax      >FM11D2_2HD,pcr
-                    lbra      FMSelDone
-FMSelD2_2D          leax      >FM11D2_2D,pcr
-                    lbra      FMSelDone
-FMSelD3             lda       <u0034+12,u
-                    cmpa      #2
-                    lbeq      FMSelDone
-                    ldd       <u0034,u
-                    cmpd      #40
-                    lbeq      FMSelD3_2D
-                    leax      >FM11D3_2HD,pcr
-                    lbra      FMSelDone
-FMSelD3_2D          leax      >FM11D3_2D,pcr
-                    lbra      FMSelDone
-                    endc
 FMSelDD             lda       <u0034+12,u
                     cmpa      #2
                     lbeq      FMSelDD_HD
@@ -1411,28 +1357,8 @@ FMRAReadFail        pshs      b
 * only the logical descriptors needed to generate a target-profile OS9Boot.
 ********************************************************************
                     ifne      fm11
-                    ifeq      Level-1
-FM11D0_2D
-                    use       cobbler-d0-2d.asm
-FM11D1_2D
-                    use       cobbler-d1-2d.asm
-FM11D2_2D
-                    use       cobbler-d2-2d.asm
-FM11D3_2D
-                    use       cobbler-d3-2d.asm
-                    endc
 FM11DD_2D
                     use       cobbler-dd-2d.asm
-                    ifeq      Level-1
-FM11D0_2HD
-                    use       cobbler-d0-2hd.asm
-FM11D1_2HD
-                    use       cobbler-d1-2hd.asm
-FM11D2_2HD
-                    use       cobbler-d2-2hd.asm
-FM11D3_2HD
-                    use       cobbler-d3-2hd.asm
-                    endc
 FM11DD_2HD
                     use       cobbler-dd-2hd.asm
 FM11H0_M2231

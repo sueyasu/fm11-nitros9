@@ -113,13 +113,12 @@ fi
 
 if [ "$PHASE" != core ]; then
 
-# FDD-loaded OS9Boot with logical /D0-/D3 and physical /MD0,/MD1,/ND0,/ND1.
-# The ROM IPL loads boottrack.bin at $2600.  The Boot module then reads
-# OS9Boot from /OS9Boot on floppy drive 0.
-# The initial Shell is not resident: SysGo loads /D0/CMDS/Shell.
+# FDD-loaded OS9Boot with physical MD0..3, ND0..3 and DD.
+# The IPL and Boot module read the DIP-selected floppy.
+# The initial Shell is not resident: SysGo loads /DD/CMDS/Shell.
 build "$ROOT/level1/modules/ioman.asm"       ioman
 build "$ROOT/level1/modules/rbf.asm"         rbf
-build "$ROOT/level1/modules/rbsuper.asm"     rbsuper -Dwildbits=1 -DDrvCount=5
+build "$ROOT/level1/modules/rbsuper.asm"     rbsuper -Dwildbits=1 -DDrvCount=12
 build "$ROOT/level1/modules/scf.asm"         scf
 build "$FM/modules/fm11serial.asm"           fm11serial
 build "$FM/modules/fm11console.asm"          fm11console
@@ -128,8 +127,8 @@ build "$FM/modules/t1_fm11.asm"              t1_fm11
 build "$FM/modules/pipeman.asm"              pipeman
 build "$FM/modules/piper.asm"                piper
 build "$FM/modules/pipe.asm"                 pipe
-build "$FM/modules/llfm11.asm"                llfm11 -DDrvCount=5
-build "$FM/modules/llfm11hd.asm"              llfm11hd -DDrvCount=5
+build "$FM/modules/llfm11.asm"                llfm11 -DDrvCount=12
+build "$FM/modules/llfm11hd.asm"              llfm11hd -DDrvCount=12
 build "$FM/modules/h0_m2233b_fm11.asm"               h0_m2233b_fm11
 build "$FM/modules/h0_m2231b_fm11.asm"        h0_m2231b_fm11
 build "$FM/modules/h0_m2230b_fm11.asm"        h0_m2230b_fm11
@@ -148,20 +147,16 @@ build "$FM/modules/dd_m2235b_fm11.asm"        dd_m2235b_fm11
 build "$FM/modules/dd_m2241b_fm11.asm"        dd_m2241b_fm11
 build "$FM/modules/dd_m2242b_fm11.asm"        dd_m2242b_fm11
 build "$FM/modules/dd_m2243b_fm11.asm"        dd_m2243b_fm11
-build "$FM/modules/d0_fm11.asm"               d0_fm11
 build "$FM/modules/dd_fm11.asm"               dd_fm11
-build "$FM/modules/d1_fm11.asm"               d1_fm11
-build "$FM/modules/d2_fm11.asm"               d2_fm11
-build "$FM/modules/d3_fm11.asm"               d3_fm11
-build "$FM/modules/d0_2hd_fm11.asm"           d0_2hd_fm11
 build "$FM/modules/dd_2hd_fm11.asm"           dd_2hd_fm11
-build "$FM/modules/d1_2hd_fm11.asm"           d1_2hd_fm11
-build "$FM/modules/d2_2hd_fm11.asm"           d2_2hd_fm11
-build "$FM/modules/d3_2hd_fm11.asm"           d3_2hd_fm11
 build "$FM/modules/md0_fm11.asm"              md0_fm11
 build "$FM/modules/md1_fm11.asm"              md1_fm11
+build "$FM/modules/md2_fm11.asm" md2_fm11
+build "$FM/modules/md3_fm11.asm" md3_fm11
 build "$FM/modules/nd0_fm11.asm"              nd0_fm11
 build "$FM/modules/nd1_fm11.asm"              nd1_fm11
+build "$FM/modules/nd2_fm11.asm" nd2_fm11
+build "$FM/modules/nd3_fm11.asm" nd3_fm11
 build "$FM/modules/fm11clock.asm"             fm11clock
 build "$ROOT/level1/modules/clock2_soft.asm" clock2_soft
 build "$ROOT/level1/modules/sysgo.asm"       sysgo -DDD=1
@@ -224,11 +219,9 @@ bin_to_fcb() {
 
 if [ "$PHASE" != core ]; then
 
-# Cobbler still embeds only the five logical descriptors for each target
-# profile.  IPL and Bootp1 data are external files on /DD.
+# Cobbler embeds DD and H0 descriptors for each target profile.  IPL and Bootp1 data are external files on /DD.
 for spec in \
-    d0-2d:d0_fm11 d1-2d:d1_fm11 d2-2d:d2_fm11 d3-2d:d3_fm11 dd-2d:dd_fm11 \
-    d0-2hd:d0_2hd_fm11 d1-2hd:d1_2hd_fm11 d2-2hd:d2_2hd_fm11 d3-2hd:d3_2hd_fm11 dd-2hd:dd_2hd_fm11 \
+    dd-2d:dd_fm11 dd-2hd:dd_2hd_fm11 \
     h0-m2231b:h0_m2231b_fm11 dd-m2231b:dd_m2231b_fm11 \
     h0-m2230b:h0_m2230b_fm11 dd-m2230b:dd_m2230b_fm11 \
     h0-m2232b:h0_m2232b_fm11 dd-m2232b:dd_m2232b_fm11 \
@@ -305,11 +298,7 @@ cp "$FM/cmds/more.asm"    "$OUT/more.asm"
 
 make_os9boot() {
     out=$1
-    d0=$2
-    d1=$3
-    d2=$4
-    d3=$5
-    dd=$6
+    dd=$2
     cat \
       "$OUT/ioman" \
       "$OUT/rbf" \
@@ -323,15 +312,15 @@ make_os9boot() {
       "$OUT/piper" \
       "$OUT/pipe" \
       "$OUT/llfm11" \
-      "$OUT/$d0" \
       "$OUT/$dd" \
-      "$OUT/$d1" \
-      "$OUT/$d2" \
-      "$OUT/$d3" \
       "$OUT/md0_fm11" \
       "$OUT/md1_fm11" \
+      "$OUT/md2_fm11" \
+      "$OUT/md3_fm11" \
       "$OUT/nd0_fm11" \
       "$OUT/nd1_fm11" \
+      "$OUT/nd2_fm11" \
+      "$OUT/nd3_fm11" \
       "$OUT/llfm11hd" \
       "$OUT/h0_m2233b_fm11" \
       "$OUT/fm11clock" \
@@ -346,10 +335,10 @@ make_os9boot() {
     echo "$out size: $BOOTSIZE bytes"
 }
 
-# 2D boot profile: D0,D1 are MD0,MD1; D2,D3 are ND0,ND1.
-make_os9boot OS9Boot-2d d0_fm11 d1_fm11 d2_fm11 d3_fm11 dd_fm11
-# 2HD boot profile: D0,D1 are ND0,ND1; D2,D3 are MD0,MD1.
-make_os9boot OS9Boot-2hd d0_2hd_fm11 d1_2hd_fm11 d2_2hd_fm11 d3_2hd_fm11 dd_2hd_fm11
+# 2D boot profile: DD binds to the selected MiniFDC unit.
+make_os9boot OS9Boot-2d dd_fm11
+# 2HD boot profile: DD binds to the selected standard FDC unit.
+make_os9boot OS9Boot-2hd dd_2hd_fm11
 # Compatibility name remains the 2D profile.
 cp "$OUT/OS9Boot-2d" "$OUT/OS9Boot"
 fi
@@ -362,9 +351,9 @@ echo "2HD Bootp1:     $OUT/Bootp1.2HD"
 echo "HDD IPL:         $OUT/IPL.HD"
 echo "HDD Bootp1:      $OUT/Bootp1.HD"
 if [ "$PHASE" != core ]; then
-echo "2D OS9Boot:     $OUT/OS9Boot-2d  (/D0,/D1=MD0,MD1; /D2,/D3=ND0,ND1)"
-echo "2HD OS9Boot:    $OUT/OS9Boot-2hd (/D0,/D1=ND0,ND1; /D2,/D3=MD0,MD1)"
-echo "Physical names: /MD0 /MD1 = 5-inch 2D; /ND0 /ND1 = 5-inch 2HD"
+echo "2D OS9Boot:     $OUT/OS9Boot-2d"
+echo "2HD OS9Boot:    $OUT/OS9Boot-2hd"
+echo "Physical names: /MD0..3 = 5-inch 2D; /ND0..3 = 5-inch 2HD"
 echo "FD commands built: Shell $BUILDABLE_CMDS pwd pxd"
 fi
 echo "CPU target:       $CPU_LABEL"
