@@ -333,7 +333,10 @@ LinkOk              sty       <D.Clock2 save Clock2 entry point
                     sta       >FM11_IRQEN
                     lda       #1
                     sta       >PTM_STATUS        select CR1 on FD38
-                    clr       >$FD38             release master reset
+                    lda       #$80
+                    sta       >$FD38             release master reset, enable O1
+                    ldd       #9                 960 Hz beep, as Fujitsu OS-9
+                    std       >$FD3A
                     lda       #PTM_CTRL_IRQ
                     sta       >PTM_CTRL1
                     ldd       #PTM_RELOAD
