@@ -153,7 +153,7 @@ around@
 *------------------------------------------------------------
 * Initialize FM-11 PTM clock hardware
 *
-* Channel 1 is used as the NitrOS-9 50 Hz system tick.
+* Timer 2 is used as the NitrOS-9 50 Hz system tick.
 *------------------------------------------------------------
 
                     pshs      cc
@@ -168,14 +168,18 @@ around@
                     lda       #FM11_IRQ_PTM
                     sta       >FM11_IRQEN
 
-* PTM channel 1:
+* PTM timer 2:
 *   interrupt enabled
 *   periodic operation
 
+* Release master reset explicitly; NitrOS-9 owns the timer.
+                    lda       #1
+                    sta       >PTM_STATUS        select CR1 on FD38
+                    clr       >$FD38             release master reset
                     lda       #PTM_CTRL_IRQ
                     sta       >PTM_CTRL1
 
-* 9700 Hz / 194 = 50 Hz
+* 19200 Hz / (383+1) = 50 Hz
 
                     ldd       #PTM_RELOAD
                     std       >PTM_COUNT1
@@ -183,6 +187,7 @@ around@
 * Acknowledge any stale pending PTM interrupt.
 
                     lda       >PTM_STATUS
+                    lda       >PTM_COUNT1        clear timer 2 flag
 
                     puls      cc,pc
 
@@ -198,8 +203,7 @@ SvcIRQ
 * FM-11 PTM interrupt test
 *
 * FD03 bit 0 tells us whether this IRQ came from the PTM.
-* Do this test BEFORE reading PTM_STATUS because reading FD39
-* acknowledges the PTM IRQ in the emulator.
+* FD39 then timer 2 counter MSB acknowledges the interrupt.
 *------------------------------------------------------------
 
                     lda       >FM11_IRQSTAT
@@ -212,9 +216,10 @@ SvcIRQ
 
 FM11ClockIRQ
 
-* Reading PTM status acknowledges the interrupt.
+* Read status followed by the timer 2 counter MSB.
 
                     lda       >PTM_STATUS
+                    lda       >PTM_COUNT1        clear timer 2 flag
 
                     dec       <D.Tick             decrement tick counter
                     bne       L007F               go around if not zero
