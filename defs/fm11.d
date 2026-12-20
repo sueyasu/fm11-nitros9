@@ -25,7 +25,7 @@ PTM_CTRL1           EQU       $FD39
 PTM_STATUS          EQU       $FD39
 PTM_COUNT1          EQU       $FD3C
 PTM_CTRL_IRQ        EQU       $40
-PTM_RELOAD          EQU       194
+PTM_RELOAD          EQU       383       19200 Hz / (383+1) = 50 Hz
 FM11_ROMCTL         EQU       $FD93
 FM11_ROM_RAM        EQU       $01
 UART_DATA           EQU       $FD06
