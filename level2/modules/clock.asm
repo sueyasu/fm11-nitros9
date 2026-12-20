@@ -72,6 +72,7 @@ SvcIRQ
                     bita      #FM11_IRQSTAT_PTM
                     beq       NoClock
                     lda       >PTM_STATUS
+                    lda       >PTM_COUNT1        clear timer 2 flag
                     bra       YesClock
                   ELSE
                     lda       >TICK.Stat read and acknowledge tick timer
@@ -330,11 +331,15 @@ LinkOk              sty       <D.Clock2 save Clock2 entry point
                   IFNE    fm11
                     lda       #FM11_IRQ_PTM
                     sta       >FM11_IRQEN
+                    lda       #1
+                    sta       >PTM_STATUS        select CR1 on FD38
+                    clr       >$FD38             release master reset
                     lda       #PTM_CTRL_IRQ
                     sta       >PTM_CTRL1
                     ldd       #PTM_RELOAD
                     std       >PTM_COUNT1
                     lda       >PTM_STATUS
+                    lda       >PTM_COUNT1        clear timer 2 flag
                   ELSE
                     lda       #$01      bit 0 = enable
                     sta       >TICK.Ctrl start tick timer
