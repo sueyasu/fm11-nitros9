@@ -175,7 +175,10 @@ around@
 * Release master reset explicitly; NitrOS-9 owns the timer.
                     lda       #1
                     sta       >PTM_STATUS        select CR1 on FD38
-                    clr       >$FD38             release master reset
+                    lda       #$80
+                    sta       >$FD38             release master reset, enable O1
+                    ldd       #9                 960 Hz beep, as Fujitsu OS-9
+                    std       >$FD3A
                     lda       #PTM_CTRL_IRQ
                     sta       >PTM_CTRL1
 
