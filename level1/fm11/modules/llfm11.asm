@@ -46,6 +46,12 @@ V.LocalCnt          rmb       1
 V.LocalBuf          rmb       2
 V.RunCount          rmb       1
 V.CylPos            rmb       8                   physical cylinders; $FF unknown
+V.IRQRegistered     rmb       1
+V.IRQFallback       rmb       1
+V.IRQActive         rmb       1       ; low byte of active FDC base, zero if idle
+V.IRQWait           rmb       1       ; process ID (zero = no waiter)
+V.IRQDone           rmb       1
+V.IRQStatus         rmb       1
 
 name                fcs       /llfm11/
                     fcb       edition
@@ -64,13 +70,16 @@ ll_init             ldd       #$FFFF
                     std       V.CylPos+2,u
                     std       V.CylPos+4,u
                     std       V.CylPos+6,u
+                    clr       V.IRQRegistered,u
+                    clr       V.IRQFallback,u
+                    clr       V.IRQActive,u
+                    clr       V.IRQWait,u
+                    clr       V.IRQDone,u
                     clrb
                     andcc     #^Carry
                     rts
 
-ll_term             clrb
-                    andcc     #^Carry
-                    rts
+ll_term             lbra      FdcIRQTerm
 
 ********************************************************************
 * SetupCHS
@@ -238,8 +247,10 @@ Read2D              ldx       V.LocalBuf,u
                     lda       #FM11_MFDC_READSEC
                     ldb       V.RunCount,u
                     lbsr      MultiCommand
-                    sta       >FM11_MFDC_CMD
-
+                    ldx       #FM11_MFDC_CMD
+                    ldb       #E$Read
+                    lbsr      FdcStartWait
+                    lbcs      SectorError
                     lbsr      WaitDMA0
                     lbcs      ReadError
                     lbsr      WaitMiniFDC
@@ -262,8 +273,10 @@ Read2HD             ldx       V.LocalBuf,u
                     lda       #FM11_FDC_READSEC
                     ldb       V.RunCount,u
                     lbsr      MultiCommand
-                    sta       >FM11_FDC_CMD
-
+                    ldx       #FM11_FDC_CMD
+                    ldb       #E$Read
+                    lbsr      FdcStartWait
+                    lbcs      SectorError
                     lbsr      WaitDMA1
                     lbcs      ReadError
                     lbsr      WaitStdFDC
@@ -296,8 +309,10 @@ Write2D             ldx       V.LocalBuf,u
                     lda       #FM11_MFDC_WRITESEC
                     ldb       V.RunCount,u
                     lbsr      MultiCommand
-                    sta       >FM11_MFDC_CMD
-
+                    ldx       #FM11_MFDC_CMD
+                    ldb       #E$Write
+                    lbsr      FdcStartWait
+                    lbcs      SectorError
                     lbsr      WaitDMA0
                     lbcs      WriteError
                     lbsr      WaitMiniFDC
@@ -320,8 +335,10 @@ Write2HD            ldx       V.LocalBuf,u
                     lda       #FM11_FDC_WRITESEC
                     ldb       V.RunCount,u
                     lbsr      MultiCommand
-                    sta       >FM11_FDC_CMD
-
+                    ldx       #FM11_FDC_CMD
+                    ldb       #E$Write
+                    lbsr      FdcStartWait
+                    lbcs      SectorError
                     lbsr      WaitDMA1
                     lbcs      WriteError
                     lbsr      WaitStdFDC
@@ -448,7 +465,9 @@ LL_WREXIT           rts
 
 * Classify only useful hardware errors; generic read/write errors remain
 * sufficient for timeout, lost data and incomplete DMA.
-SectorError         pshs      b
+SectorError         cmpb      #E$PrcAbt
+                    beq       SectorErrAbort
+                    pshs      b
                     lbsr      FloppyUnitA
                     cmpa      #4
                     bhs       SectorErrHD
@@ -489,6 +508,8 @@ RetryChunkLoop      lbsr      SetupCHS
                     bcc       RetryChunkDone
                     cmpb      #E$WP
                     beq       RetryChunkFail
+                    cmpb      #E$PrcAbt
+                    beq       RetryChunkFail
                     bra       RetryAgain
 RetrySetupError     cmpb      #E$Unit
                     beq       RetryChunkFail
@@ -502,6 +523,10 @@ RetryAgain          dec       ,s
 RetryChunkFail      orcc      #Carry
 RetryChunkDone      leas      3,s
                     rts
+
+
+* Shared Level 1/2 interrupt-driven sector wait.
+                    use       fm11fdcirq.asm
 
 
 ********************************************************************
@@ -895,13 +920,13 @@ AbortHD             clr       >FM11_DMA1_MODE
                     sta       >FM11_FDC_CMD
                     rts
 
-WaitDMA0            pshs      x
+* Push in one register mask, so the common PULS restores X and Y in order.
+WaitDMA0            pshs      b,x,y
                     ldx       #FM11_DMA0_MODE
                     bra       WaitDMA
-WaitDMA1            pshs      x
+WaitDMA1            pshs      b,x,y
                     ldx       #FM11_DMA1_MODE
-WaitDMA             pshs      y,b
-                    ldb       #8
+WaitDMA             ldb       #8
 WaitDMAOuter        ldy       #0
 WaitDMALoop         lda       ,x
                     bita      #FM11_DMA_DONE

@@ -161,12 +161,14 @@ around@
 
 * Enable PTM interrupt at FM-11 interrupt controller.
 *
-* Initial version owns FD02 completely.  When the serial driver
-* becomes interrupt driven this will be replaced by a shared
-* interrupt-mask shadow byte.
+* Initialize the write-side IRQ mask shadows. Drivers update only their bits
+* under IntMasks; FD02 and FD2C reads are not readbacks of these masks.
 
                     lda       #FM11_IRQ_PTM
+                    sta       >FM11_IRQ_SHADOW
                     sta       >FM11_IRQEN
+                    clr       >FM11_XIRQ_SHADOW
+                    clr       >FM11_XIRQEN
 
 * PTM timer 2:
 *   interrupt enabled

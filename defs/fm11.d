@@ -21,6 +21,15 @@ FM11_IRQEN          EQU       $FD02
 FM11_IRQSTAT        EQU       $FD03
 FM11_IRQ_PTM        EQU       $10
 FM11_IRQSTAT_PTM    EQU       $01
+* Kernel DP bytes; the write-side masks cannot be read back from FD02/FD2C.
+FM11_IRQ_SHADOW     EQU       $001C
+FM11_XIRQ_SHADOW    EQU       $001D
+FM11_XIRQEN         EQU       $FD2C
+FM11_IRQ_MFDC       EQU       $20
+FM11_XIRQ_SFD       EQU       $08
+FM11_IRQSTAT_MFDC   EQU       $08
+FM11_IRQSTAT_EXT    EQU       $20
+FM11_FDC_INTRQ      EQU       $40
 PTM_CTRL1           EQU       $FD39
 PTM_STATUS          EQU       $FD39
 PTM_COUNT1          EQU       $FD3C
