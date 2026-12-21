@@ -35,6 +35,7 @@ main                orcc      #$50
                     lda       >$FD23
                     coma
                     anda      #3
+                    ora       #$80               MiniFDC motor ON
                     sta       >FDC_DRIVE
 
 * Bank 0 is identity-mapped before the boot image enables the MMU.

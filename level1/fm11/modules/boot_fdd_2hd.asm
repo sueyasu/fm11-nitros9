@@ -109,7 +109,8 @@ HWGotCyl            lbsr      HWSeek
                     ldb       #1
                     bra       HWGotSide
 HWSide0             clrb
-HWGotSide           stb       >FM11_FDC_SIDE
+HWGotSide           orb       #FM11_FDC_MFM      RBF data is always MFM
+                    stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR

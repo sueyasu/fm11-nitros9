@@ -165,6 +165,7 @@ FM11_MFDC_SECTOR    EQU       $FD1A
 FM11_MFDC_DATA      EQU       $FD1B
 FM11_MFDC_SIDE      EQU       $FD1C
 FM11_MFDC_DRIVE     EQU       $FD1D
+FM11_MFDC_MOTOR     EQU       $80        motor enable
 FM11_MFDC_AUX       EQU       $FD1E
 FM11_MFDC_IRQSTAT   EQU       $FD1F
 FM11_MFDC_DRQ       EQU       $02
@@ -188,6 +189,7 @@ FM11_FDC_TRACK      EQU       $FD31
 FM11_FDC_SECTOR     EQU       $FD32
 FM11_FDC_DATA       EQU       $FD33
 FM11_FDC_SIDE       EQU       $FD34
+FM11_FDC_MFM        EQU       $40        MFM=1, FM=0
 FM11_FDC_DRIVE      EQU       $FD35
 FM11_FDC_AUX        EQU       $FD36
 FM11_FDC_IRQSTAT    EQU       $FD37

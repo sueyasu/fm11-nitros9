@@ -110,6 +110,7 @@ S2_GotSide          stb       >FM11_MFDC_SIDE
                     incb
                     stb       >FM11_MFDC_SECTOR
                     lbsr      FloppyUnitA
+                    ora       #FM11_MFDC_MOTOR
                     sta       >FM11_MFDC_DRIVE
                     clrb
                     andcc     #^Carry
@@ -135,7 +136,12 @@ SH_GotCyl           lbsr      SeekCylinder
                     ldb       #1
                     bra       SH_GotSide
 SH_Side0            clrb
-SH_GotSide          stb       >FM11_FDC_SIDE
+SH_GotSide          tsta
+                    bne       SHMFM
+                    tstb
+                    beq       SHSetDensity
+SHMFM               orb       #FM11_FDC_MFM
+SHSetDensity        stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR
@@ -528,7 +534,8 @@ ll_ipl              ldx       PD.RGS,y
                     cmpa      #4
                     bhs       LIPL_2HD
 
-LIPL_2D             sta       >FM11_MFDC_DRIVE
+LIPL_2D             ora       #FM11_MFDC_MOTOR
+                    sta       >FM11_MFDC_DRIVE
                     clra
                     lbsr      SeekCylinder
                     lbcs      SeekWriteError
@@ -575,7 +582,8 @@ ll_boottrack        ldx       PD.RGS,y
                     cmpa      #4
                     bhs       LBT_2HD
 
-LBT_2D              sta       >FM11_MFDC_DRIVE
+LBT_2D              ora       #FM11_MFDC_MOTOR
+                    sta       >FM11_MFDC_DRIVE
                     clra
                     lbsr      SeekCylinder
                     lbcs      SeekWriteError
@@ -605,7 +613,7 @@ LBT_2HD             cmpa      #8
                     clra
                     lbsr      SeekCylinder
                     lbcs      SeekWriteError
-                    lda       #1
+                    lda       #FM11_FDC_MFM+1
                     sta       >FM11_FDC_SIDE
                     lda       #1
                     sta       >FM11_FDC_SECTOR
@@ -639,6 +647,7 @@ LWT_2D              ldx       PD.RGS,y
                     anda      #$01
                     sta       >FM11_MFDC_SIDE
                     lbsr      FloppyUnitA
+                    ora       #FM11_MFDC_MOTOR
                     sta       >FM11_MFDC_DRIVE
                     ldx       R$X,x
                     clr       >FM11_DMA0_ADDR_H
@@ -664,9 +673,14 @@ LWT_2HD             cmpa      #8
                     lda       R$U+1,x
                     lbsr      SeekCylinder
                     lbcs      LWT_Error
-                    lda       R$Y+1,x
-                    anda      #$01
-                    sta       >FM11_FDC_SIDE
+                    ldb       R$Y+1,x
+                    andb      #$01
+                    tst       R$U+1,x
+                    bne       LWTMFM
+                    tstb
+                    beq       LWTSetDensity
+LWTMFM              orb       #FM11_FDC_MFM
+LWTSetDensity       stb       >FM11_FDC_SIDE
                     lbsr      FloppyUnitA
                     suba      #4
                     sta       >FM11_FDC_DRIVE
@@ -681,15 +695,32 @@ LWT_2HD             cmpa      #8
                     sta       >FM11_DMA1_MODE
                     lda       #FM11_FDC_WRITETRK
                     sta       >FM11_FDC_CMD
-                    lbsr      WaitDMA1
-                    lbcs      LWT_Error
+* WRITE TRACK ends at INDEX, not DMA terminal count.  Supply the full
+* 10900-byte padded buffer for compatibility; native FM uses fewer bytes.
+                    ldb       #16
+LWTCommandDelay     decb
+                    bne       LWTCommandDelay
                     lbsr      WaitStdFDC
                     lbcs      LWT_Error
-                    bita      #FM11_FDC_ERRMASK
-                    bne       LWT_Error
+                    bita      #$FC                all Type III error bits
+                    lbne      LWT_Error
+                    lda       >FM11_DMA1_MODE    acknowledge DEND if set
+                    clr       >FM11_DMA1_MODE    stop residual DMA at INDEX
+* Require at least the FM boot stream through its last CRC token,
+* or the MFM sector payload as a lower bound.  Do not require the gap
+* padding to be consumed; its length differs with rotational timing.
+                    lda       >FM11_FDC_SIDE
+                    bita      #FM11_FDC_MFM
+                    bne       LWTCheckMFM
+                    ldd       >FM11_DMA1_COUNT_H
+                    cmpd      #10900-4418
+                    bra       LWTCheckCount
+LWTCheckMFM         ldd       >FM11_DMA1_COUNT_H
+                    cmpd      #10900-26*256
+LWTCheckCount       lbhi      LWT_Error
                     lbra      ss_ok
 
-LWT_Error           lbsr      InvalidateCylinder
+LWT_Error           lbsr      AbortTransfer
                     orcc      #Carry
                     ldb       #E$Write
                     rts
@@ -713,6 +744,7 @@ SeekCylinder        pshs      a,x,y
                     bhs       SeekStd
                     ldy       #FM11_MFDC_CMD
                     clr       >FM11_DMA0_MODE
+                    orb       #FM11_MFDC_MOTOR
                     bra       SeekSelect
 SeekStd             ldy       #FM11_FDC_CMD
                     clr       >FM11_DMA1_MODE

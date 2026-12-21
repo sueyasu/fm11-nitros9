@@ -1261,9 +1261,9 @@ FBC2D_Data          sta       ,x+
 *
 * Format physical T0/H0 with the exact 26 x 128-byte FM stream used by
 * the FM-11 2HD IPL, then build T0/H1 with the ordinary 26 x 256-byte
-* MFM FORMAT template.  The low-level SS.WTrk routine always transfers
-* 10900 bytes for the 2HD FDC, so the embedded H0 stream is padded to
-* exactly that size.
+* MFM FORMAT template.  SS.WTrk supplies a 10900-byte DMA buffer,
+* but ends on FDC completion at INDEX (FM needs only about half).
+* Keep the embedded H0 stream padded for compatibility with older FDCs.
 ********************************************************************
 FM11Boot2HD         lda       <diskpath
                     ldb       #SS.Reset
