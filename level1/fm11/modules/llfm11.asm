@@ -274,10 +274,8 @@ Read2HD             ldx       V.LocalBuf,u
                     andcc     #^Carry
                     rts
 
-ReadError           lbsr      AbortTransfer
-                    orcc      #Carry
-                    ldb       #E$Read
-                    rts
+ReadError           ldb       #E$Read
+                    lbra      SectorError
 
 ********************************************************************
 * Write one physical 256-byte sector through the selected controller.
@@ -304,7 +302,7 @@ Write2D             ldx       V.LocalBuf,u
                     lbcs      WriteError
                     lbsr      WaitMiniFDC
                     lbcs      WriteError
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne      WriteError
                     clrb
                     andcc     #^Carry
@@ -328,7 +326,7 @@ Write2HD            ldx       V.LocalBuf,u
                     lbcs      WriteError
                     lbsr      WaitStdFDC
                     lbcs      WriteError
-                    bita      #FM11_FDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne      WriteError
                     clrb
                     andcc     #^Carry
@@ -353,7 +351,7 @@ Write2D256Diag      ldx       V.LocalBuf,u
                     lbcs      W2D_DMANotDone
                     lbsr      WaitMiniFDC
                     lbcs      W2D_FDCErr
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     bne       W2D_FDCErr
                     clrb
                     andcc     #^Carry
@@ -385,7 +383,7 @@ Write2HD128         ldx       V.LocalBuf,u
                     lbcs      W128_DMANotDone
                     lbsr      WaitStdFDC
                     lbcs      W128_FDCErr
-                    bita      #FM11_FDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     bne       W128_FDCErr
                     clrb
                     andcc     #^Carry
@@ -404,10 +402,8 @@ W128_FDCErr         pshs      a
                     orcc      #Carry
                     rts
 
-WriteError          lbsr      AbortTransfer
-                    orcc      #Carry
-                    ldb       #E$Write
-                    rts
+WriteError          ldb       #E$Write
+                    lbra      SectorError
 
 ********************************************************************
 * ll_read / ll_write
@@ -421,12 +417,9 @@ ll_read             lda       V.PhysSect,u
                     ldx       V.CchPSpot,u
                     stx       V.LocalBuf,u
 
-LL_RDLOOP           lbsr      SetupCHS
-                    bcs       LL_RDEXIT
-                    lbsr      ChunkCount
-                    sta       V.RunCount,u
-                    lbsr      ReadSector
-                    bcs       LL_RDEXIT
+LL_RDLOOP           leax      ReadSector,pcr
+                    lbsr      RetryChunk
+                    lbcs      LL_RDEXIT
                     lbsr      AdvanceChunk
                     tst       V.LocalCnt,u
                     bne       LL_RDLOOP
@@ -443,18 +436,73 @@ ll_write            lda       V.PhysSect,u
                     ldx       V.CchPSpot,u
                     stx       V.LocalBuf,u
 
-LL_WRLOOP           lbsr      SetupCHS
-                    bcs       LL_WREXIT
-                    lbsr      ChunkCount
-                    sta       V.RunCount,u
-                    lbsr      WriteSector
-                    bcs       LL_WREXIT
+LL_WRLOOP           leax      WriteSector,pcr
+                    lbsr      RetryChunk
+                    lbcs      LL_WREXIT
                     lbsr      AdvanceChunk
                     tst       V.LocalCnt,u
                     bne       LL_WRLOOP
                     clrb
                     andcc     #^Carry
 LL_WREXIT           rts
+
+* Classify only useful hardware errors; generic read/write errors remain
+* sufficient for timeout, lost data and incomplete DMA.
+SectorError         pshs      b
+                    lbsr      FloppyUnitA
+                    cmpa      #4
+                    bhs       SectorErrHD
+                    lda       >FM11_MFDC_STATUS
+                    bra       SectorErrStatus
+SectorErrHD         lda       >FM11_FDC_CMD
+SectorErrStatus     puls      b
+                    cmpb      #E$Write
+                    bne       SectorErrReady
+                    bita      #$40
+                    beq       SectorErrReady
+                    ldb       #E$WP
+                    bra       SectorErrAbort
+SectorErrReady      bita      #$80
+                    beq       SectorErrCRC
+                    ldb       #E$NotRdy
+                    bra       SectorErrAbort
+SectorErrCRC        bita      #$08
+                    beq       SectorErrAbort
+                    ldb       #E$CRC
+SectorErrAbort      pshs      b
+                    lbsr      AbortTransfer
+                    puls      b
+                    orcc      #Carry
+                    rts
+
+
+* Three attempts per sector/run. Rebuild CHS and DMA from unchanged
+* request fields; only the caller advances the successful request.
+RetryChunk          pshs      x
+                    lda       #3
+                    pshs      a
+RetryChunkLoop      lbsr      SetupCHS
+                    bcs       RetrySetupError
+                    lbsr      ChunkCount
+                    sta       V.RunCount,u
+                    jsr       [1,s]
+                    bcc       RetryChunkDone
+                    cmpb      #E$WP
+                    beq       RetryChunkFail
+                    bra       RetryAgain
+RetrySetupError     cmpb      #E$Unit
+                    beq       RetryChunkFail
+                    cmpb      #E$Sect
+                    beq       RetryChunkFail
+                    pshs      b
+                    lbsr      AbortTransfer
+                    puls      b
+RetryAgain          dec       ,s
+                    bne       RetryChunkLoop
+RetryChunkFail      orcc      #Carry
+RetryChunkDone      leas      3,s
+                    rts
+
 
 ********************************************************************
 * GetStat / SetStat
@@ -663,7 +711,7 @@ LWT_2D              ldx       PD.RGS,y
                     lbcs      LWT_Error
                     lbsr      WaitMiniFDC
                     lbcs      LWT_Error
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_TRACKERR
                     lbne       LWT_Error
                     lbra      ss_ok
 
@@ -702,7 +750,7 @@ LWTCommandDelay     decb
                     bne       LWTCommandDelay
                     lbsr      WaitStdFDC
                     lbcs      LWT_Error
-                    bita      #$FC                all Type III error bits
+                    bita      #FM11_FDC_TRACKERR
                     lbne      LWT_Error
                     lda       >FM11_DMA1_MODE    acknowledge DEND if set
                     clr       >FM11_DMA1_MODE    stop residual DMA at INDEX

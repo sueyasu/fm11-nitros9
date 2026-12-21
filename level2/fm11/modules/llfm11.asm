@@ -430,10 +430,8 @@ ReadSectorDMA       pshs      cc
                     clrb
                     andcc     #^Carry
                     rts
-DMAReadError        lbsr      DiskIOFailed
-                    orcc      #Carry
-                    ldb       #E$Read
-                    rts
+DMAReadError        ldb       #E$Read
+                    lbra      SectorError
 
 ReadSector2HD       cmpa      #8
                     lbhs      BadUnit
@@ -485,13 +483,13 @@ ReadPIOFail         ldb       #E$Read
                     orcc      #Carry
 ReadDone            puls      y
                     lbcc       ReadPIORet
-                    lbsr      DiskIOFailed
+                    lbsr      SectorError
 ReadPIORet          rts
 
 WaitWriteDRQ        pshs      x
                     ldx       #PIOTimeout
 WaitWriteLoop       lda       >FM11_MFDC_STATUS
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne       PIOWriteError
                     bita      #FM11_MFDC_DRQ
                     lbne       WaitWriteDone
@@ -535,15 +533,13 @@ WriteSectorDMA      pshs      cc
                     lbcs       DMAWriteError
                     lbsr      WaitMiniFDC
                     lbcs      DMAWriteError
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne      DMAWriteError
                     clrb
                     andcc     #^Carry
                     rts
-DMAWriteError       lbsr      DiskIOFailed
-                    orcc      #Carry
-                    ldb       #E$Write
-                    rts
+DMAWriteError       ldb       #E$Write
+                    lbra      SectorError
 
 WriteSector2HD      cmpa      #8
                     lbhs      BadUnit
@@ -565,7 +561,7 @@ WriteSector2HD      cmpa      #8
                     lbcs       DMAWriteError
                     lbsr      WaitStdFDC
                     lbcs      DMAWriteError
-                    bita      #FM11_FDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne      DMAWriteError
                     clrb
                     andcc     #^Carry
@@ -586,7 +582,7 @@ WriteByte           lbsr      WaitWriteDRQ
                     lbne       WriteByte
                     lbsr      WaitMiniFDC
                     lbcs       WritePIOFail
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne       WritePIOFail
                     clrb
                     andcc     #^Carry
@@ -595,7 +591,7 @@ WritePIOFail        ldb       #E$Write
                     orcc      #Carry
 WriteDone           puls      y
                     lbcc       WritePIORet
-                    lbsr      DiskIOFailed
+                    lbsr      SectorError
 WritePIORet         rts
 
 ********************************************************************
@@ -610,12 +606,9 @@ ll_read             lda       V.PhysSect,u
                     ldx       V.CchPSpot,u
                     stx       V.LocalBuf,u
 
-ReadLoop            lbsr      SetupCHS
-                    lbcs       ReadExit
-                    lbsr      ChunkCount
-                    sta       V.RunCount,u
-                    lbsr      ReadSector
-                    lbcs       ReadExit
+ReadLoop            leax      ReadSector,pcr
+                    lbsr      RetryChunk
+                    lbcs      ReadExit
                     lbsr      AdvanceChunk
                     tst       V.LocalCnt,u
                     lbne       ReadLoop
@@ -632,18 +625,73 @@ ll_write            lda       V.PhysSect,u
                     ldx       V.CchPSpot,u
                     stx       V.LocalBuf,u
 
-WriteLoop           lbsr      SetupCHS
-                    lbcs       WriteExit
-                    lbsr      ChunkCount
-                    sta       V.RunCount,u
-                    lbsr      WriteSector
-                    lbcs       WriteExit
+WriteLoop           leax      WriteSector,pcr
+                    lbsr      RetryChunk
+                    lbcs      WriteExit
                     lbsr      AdvanceChunk
                     tst       V.LocalCnt,u
                     lbne       WriteLoop
                     clrb
                     andcc     #^Carry
 WriteExit           rts
+
+* Classify only useful hardware errors; generic read/write errors remain
+* sufficient for timeout, lost data and incomplete DMA.
+SectorError         pshs      b
+                    lbsr      FloppyUnitA
+                    cmpa      #4
+                    bhs       SectorErrHD
+                    lda       >FM11_MFDC_STATUS
+                    bra       SectorErrStatus
+SectorErrHD         lda       >FM11_FDC_CMD
+SectorErrStatus     puls      b
+                    cmpb      #E$Write
+                    bne       SectorErrReady
+                    bita      #$40
+                    beq       SectorErrReady
+                    ldb       #E$WP
+                    bra       SectorErrAbort
+SectorErrReady      bita      #$80
+                    beq       SectorErrCRC
+                    ldb       #E$NotRdy
+                    bra       SectorErrAbort
+SectorErrCRC        bita      #$08
+                    beq       SectorErrAbort
+                    ldb       #E$CRC
+SectorErrAbort      pshs      b
+                    lbsr      DiskIOFailed
+                    puls      b
+                    orcc      #Carry
+                    rts
+
+
+* Three attempts per sector/run. Rebuild CHS and DMA from unchanged
+* request fields; only the caller advances the successful request.
+RetryChunk          pshs      x
+                    lda       #3
+                    pshs      a
+RetryChunkLoop      lbsr      SetupCHS
+                    bcs       RetrySetupError
+                    lbsr      ChunkCount
+                    sta       V.RunCount,u
+                    jsr       [1,s]
+                    bcc       RetryChunkDone
+                    cmpb      #E$WP
+                    beq       RetryChunkFail
+                    bra       RetryAgain
+RetrySetupError     cmpb      #E$Unit
+                    beq       RetryChunkFail
+                    cmpb      #E$Sect
+                    beq       RetryChunkFail
+                    pshs      b
+                    lbsr      DiskIOFailed
+                    puls      b
+RetryAgain          dec       ,s
+                    bne       RetryChunkLoop
+RetryChunkFail      orcc      #Carry
+RetryChunkDone      leas      3,s
+                    rts
+
 
 ********************************************************************
 * Minimal GetStat/SetStat needed for normal RBF operation.
@@ -967,7 +1015,7 @@ WriteAsset2D256     pshs      cc
                     lbcs       WriteAssetError
                     lbsr      WaitMiniFDC
                     lbcs      WriteAssetError
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne      WriteAssetError
                     clrb
                     andcc     #^Carry
@@ -988,7 +1036,7 @@ WriteAsset2HD256    pshs      cc
                     lbcs       WriteAssetError
                     lbsr      WaitStdFDC
                     lbcs      WriteAssetError
-                    bita      #FM11_FDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne      WriteAssetError
                     clrb
                     andcc     #^Carry
@@ -1009,7 +1057,7 @@ WriteAsset2HD128    pshs      cc
                     lbcs       WriteAssetError
                     lbsr      WaitStdFDC
                     lbcs      WriteAssetError
-                    bita      #FM11_FDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne      WriteAssetError
                     clrb
                     andcc     #^Carry
@@ -1131,7 +1179,7 @@ LWTSizeReady        std       V.WTrkLen,u
                     lbcs       LWTIOError
                     lbsr      WaitMiniFDC
                     lbcs      LWTIOError
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_TRACKERR
                     lbne      LWTIOError
                     lbra       LWTSuccess
 
@@ -1184,7 +1232,7 @@ LWTCommandDelay     decb
                     bne       LWTCommandDelay
                     lbsr      WaitStdFDC
                     lbcs      LWTIOError
-                    bita      #$FC                all Type III error bits
+                    bita      #FM11_FDC_TRACKERR
                     lbne      LWTIOError
                     lda       >FM11_DMA1_MODE    acknowledge DEND if set
                     clr       >FM11_DMA1_MODE    stop residual DMA at INDEX
