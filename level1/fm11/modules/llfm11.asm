@@ -732,12 +732,19 @@ LWT_2D              ldx       PD.RGS,y
                     sta       >FM11_DMA0_MODE
                     lda       #FM11_MFDC_WRITETRK
                     sta       >FM11_MFDC_CMD
-                    lbsr      WaitDMA0
-                    lbcs      LWT_Error
+                    ldb       #16
+LWTMiniDelay        decb
+                    bne       LWTMiniDelay
                     lbsr      WaitMiniFDC
                     lbcs      LWT_Error
-                    bita      #FM11_FDC_TRACKERR
-                    lbne       LWT_Error
+                    bita      #FM11_FDC_TRACKERR+FM11_FDC_DRQ
+                    lbne      LWT_Error
+                    lda       >FM11_DMA0_MODE
+                    clr       >FM11_DMA0_MODE
+                    ldd       >FM11_DMA0_COUNT_H
+* 128-byte index field + 338 bytes/sector, excluding the final gap.
+                    cmpd      #6400-(128+16*338-22)
+                    lbhi      LWT_Error
                     lbra      ss_ok
 
 LWT_2HD             cmpa      #8
@@ -775,12 +782,12 @@ LWTCommandDelay     decb
                     bne       LWTCommandDelay
                     lbsr      WaitStdFDC
                     lbcs      LWT_Error
-                    bita      #FM11_FDC_TRACKERR
+                    bita      #FM11_FDC_TRACKERR+FM11_FDC_DRQ
                     lbne      LWT_Error
                     lda       >FM11_DMA1_MODE    acknowledge DEND if set
                     clr       >FM11_DMA1_MODE    stop residual DMA at INDEX
 * Require at least the FM boot stream through its last CRC token,
-* or the MFM sector payload as a lower bound.  Do not require the gap
+* or the MFM stream through its last CRC token. Do not require the gap
 * padding to be consumed; its length differs with rotational timing.
                     lda       >FM11_FDC_SIDE
                     bita      #FM11_FDC_MFM
@@ -789,7 +796,7 @@ LWTCommandDelay     decb
                     cmpd      #10900-4418
                     bra       LWTCheckCount
 LWTCheckMFM         ldd       >FM11_DMA1_COUNT_H
-                    cmpd      #10900-26*256
+                    cmpd      #10900-(128+26*338-22)
 LWTCheckCount       lbhi      LWT_Error
                     lbra      ss_ok
 
