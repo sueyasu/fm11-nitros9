@@ -5,6 +5,8 @@
 * Level 1 binary-sector-address protocol, but DMA channel 2 addresses
 * are translated through the active Level 2 4 KiB MMR mapping.
 *
+* Result waiting is IRQ-driven (MDC status bit 6, as in Fujitsu's
+* Hard driver) with bounded polling fallback.
 * Private SetStat services write the ROM IPL and the 21-sector Level 2
 * kernel track into the reserved physical boot area.
 ********************************************************************
@@ -42,6 +44,13 @@ V.LocalBuf          rmb       2
 V.Attempts          rmb       1
 V.ReadyCnt          rmb       1
 V.Result0           rmb       1
+V.ResultBuf         rmb       9       result bytes 1..9 (IRQ drain)
+V.IRQRegistered     rmb       1
+V.IRQFallback       rmb       1
+V.IRQActive         rmb       1
+V.IRQWait           rmb       1       process ID (zero = no waiter)
+V.IRQDone           rmb       1
+V.IRQCount          rmb       1       result bytes collected by IRQ
 V.AssetBlk          rmb       2
 V.AssetMap          rmb       2
 V.AssetLen          rmb       2
@@ -57,11 +66,17 @@ start               lbra      ll_init
                     lbra      ll_setstat
                     lbra      ll_term
 
-ll_init             clrb
+ll_init             clr       V.IRQRegistered,u
+                    clr       V.IRQFallback,u
+                    clr       V.IRQActive,u
+                    clr       V.IRQWait,u
+                    clr       V.IRQDone,u
+                    clrb
                     andcc     #^Carry
                     rts
 
-ll_term             clr       >FM11_DMA2_MODE
+ll_term             lbsr      MdcIRQTerm
+                    clr       >FM11_DMA2_MODE
                     clrb
                     andcc     #^Carry
                     rts
@@ -77,7 +92,7 @@ SelectDrive         lda       PD.DRV,y
                     pshs      a
                     lsra
                     anda      #$03
-                    ora       #MDCDMA2Select
+                    ora       #MDCDMA2Select+$84
                     sta       >FM11_MDC_SELECT
                     puls      a
                     andcc     #^Carry
@@ -90,7 +105,66 @@ BadUnit             orcc      #Carry
 ********************************************************************
 * WaitResult - wait for MDC result phase and drain 10 result bytes.
 ********************************************************************
-WaitResult          ldx       #$FFFF
+WaitResult          tst       V.IRQActive,u
+                    beq       WR_Poll
+                    pshs      cc
+                    orcc      #IntMasks
+                    ldx       #2*TkPerSec         bounded wait even if IRQ is lost
+WR_SleepLoop        tst       V.IRQDone,u
+                    bne       WR_IRQDone
+                    lda       ,s
+                    tfr       a,cc
+                    os9       F$Sleep
+                    orcc      #IntMasks
+                    bcs       WR_Abort
+                    pshs      x
+                    ldx       >D.Proc
+                    lda       P$State,x
+                    bita      #Condem
+                    bne       WR_SleepAbort
+                    lda       P$Signal,x
+                    cmpa      #S$Wake
+                    bhi       WR_SleepAbort
+                    puls      x
+                    tst       V.IRQDone,u
+                    bne       WR_IRQDone
+                    cmpx      #1
+                    bls       WR_Timeout
+                    leax      -1,x
+                    bra       WR_SleepLoop
+WR_SleepAbort       puls      x
+WR_Abort            clr       V.IRQWait,u
+                    clr       V.IRQActive,u
+                    puls      cc
+                    orcc      #Carry
+                    ldb       #E$PrcAbt
+                    rts
+WR_Timeout          clr       V.IRQWait,u
+                    clr       V.IRQActive,u
+                    puls      cc
+                    tst       V.IRQCount,u
+                    bne       WR_DrainRest
+                    lda       >FM11_MDC_STATUS
+                    bita      #MDCResultReady
+                    beq       WR_NotRdy
+* Result arrived but IRQ did not: collect by polling and stop
+* trusting the IRQ path for this instance (older emulator etc.).
+                    inc       V.IRQFallback,u
+                    bra       WR_Ready
+WR_NotRdy           orcc      #Carry
+                    ldb       #E$NotRdy
+                    rts
+WR_IRQDone          clr       V.IRQWait,u
+                    clr       V.IRQActive,u
+                    puls      cc
+WR_DrainRest        ldb       #10
+                    subb      V.IRQCount,u
+                    beq       WR_Check
+WR_DrainLoop        lda       >FM11_MDC_DATA
+                    decb
+                    bne       WR_DrainLoop
+                    bra       WR_Check
+WR_Poll             ldx       #$FFFF
 WR_Wait             lda       >FM11_MDC_STATUS
                     bita      #MDCResultReady
                     bne       WR_Ready
@@ -107,6 +181,7 @@ WR_Drain            lda       >FM11_MDC_DATA
                     decb
                     bne       WR_Drain
                     puls      a
+WR_Check            lda       V.Result0,u
                     bita      #MDCError
                     bne       WR_Error
                     clrb
@@ -164,6 +239,7 @@ SetBinary           lbsr      SelectDrive
                     pshs      a
                     lbsr      WaitReady
                     bcs       SB_Fail
+                    lbsr      MdcArmWait
                     lda       #FM11_MDC_SETCMASK
                     sta       >FM11_MDC_CMD
                     puls      a
@@ -271,6 +347,8 @@ RS_Retry          lbsr      ReadOnce
                     bcc       RS_Done
                     cmpb      #E$Unit
                     beq       RS_Done
+                    cmpb      #E$PrcAbt
+                    beq       RS_Done
                     dec       V.Attempts,u
                     bne       RS_Retry
 RS_Done           rts
@@ -282,6 +360,7 @@ ReadOnce          lbsr      SetBinary
                     ldx       V.LocalBuf,u
                     clra
                     lbsr      SetupDMA2
+                    lbsr      MdcArmWait
                     lda       #FM11_MDC_READ
                     sta       >FM11_MDC_CMD
                     lbsr      SendRWParams
@@ -303,6 +382,8 @@ RS_Error            lbsr      StopDMA2
                     beq       RS_KeepErr
                     cmpb      #E$NotRdy
                     beq       RS_KeepErr
+                    cmpb      #E$PrcAbt
+                    beq       RS_KeepErr
                     ldb       #E$Read
 RS_KeepErr          orcc      #Carry
                     rts
@@ -312,6 +393,8 @@ WriteSector         lda       #3
 WS_Retry          lbsr      WriteOnce
                     bcc       WS_Done
                     cmpb      #E$Unit
+                    beq       WS_Done
+                    cmpb      #E$PrcAbt
                     beq       WS_Done
                     dec       V.Attempts,u
                     bne       WS_Retry
@@ -324,6 +407,7 @@ WriteOnce         lbsr      SetBinary
                     ldx       V.LocalBuf,u
                     lda       #FM11_DMA_DIR_WRITE
                     lbsr      SetupDMA2
+                    lbsr      MdcArmWait
                     lda       #FM11_MDC_WRITE
                     sta       >FM11_MDC_CMD
                     lbsr      SendRWParams
@@ -344,6 +428,8 @@ WS_Error            lbsr      StopDMA2
                     cmpb      #E$Unit
                     beq       WS_KeepErr
                     cmpb      #E$NotRdy
+                    beq       WS_KeepErr
+                    cmpb      #E$PrcAbt
                     beq       WS_KeepErr
                     ldb       #E$Write
 WS_KeepErr          orcc      #Carry
@@ -611,6 +697,130 @@ SS_Reset            lbsr      SelectDrive
 SS_ResetExit        rts
 SS_OK               clrb
                     andcc     #^Carry
+                    rts
+
+********************************************************************
+* MDC result IRQ (HDD-2).
+*
+* Fujitsu's OS-9 Hard driver registers F$IRQ with poll address
+* $FDC0 and mask $40: result-ready (status bit 6) is an IRQ source.
+* Its handler drains the result bytes in IRQ context, because bit 6
+* stays asserted until the result is collected; a wake-only handler
+* would re-enter immediately (IRQ storm).  We do the same, but keep
+* HDD-1 robustness Fujitsu lacks: bounded sleep, signal abort, and
+* polling fallback if the IRQ never arrives.
+********************************************************************
+MdcIRQPacket        fcb       0,MDCResultReady,1
+
+* Arm before issuing a command so a fast result (SET CMASK) cannot
+* arrive before the waiter is published.  Preserves all registers;
+* V.IRQActive=0 means WaitResult must use the polling path.
+MdcArmWait          pshs      cc,d,x,y
+                    orcc      #IntMasks
+                    clr       V.IRQActive,u
+                    lda       ,s
+                    bita      #IRQMask
+                    lbne      MdcArmDone
+                    lda       >FM11_IRQ_SHADOW
+                    bita      #FM11_IRQ_PTM
+                    lbeq      MdcArmDone
+                  IFEQ      Level-1
+                    tst       >D.TSec
+                    lbeq      MdcArmDone
+                  ELSE
+                    ldx       >D.VIRQ
+                    lbeq      MdcArmDone
+                    ldx       >D.Proc
+                    cmpx      >D.SysPrc
+                    lbeq      MdcArmDone
+                  ENDC
+                    tst       V.IRQFallback,u
+                    lbne      MdcArmDone
+                    ldx       >D.Proc
+                    lbeq      MdcArmDone
+                    lda       P$ID,x
+                    lbeq      MdcArmDone
+                    sta       V.IRQWait,u
+                    tst       V.IRQRegistered,u
+                    bne       MdcArmSet
+                    ldd       #FM11_MDC_STATUS
+                    leax      MdcIRQPacket,pcr
+                    leay      MdcIRQService,pcr
+                    os9       F$IRQ
+                    orcc      #IntMasks
+                    bcc       MdcArmRegd
+                    inc       V.IRQFallback,u
+                    clr       V.IRQWait,u
+                    bra       MdcArmDone
+MdcArmRegd          inc       V.IRQRegistered,u
+MdcArmSet           clr       V.IRQDone,u
+                    clr       V.IRQCount,u
+                    inc       V.IRQActive,u
+MdcArmDone          puls      cc,d,x,y
+                    rts
+
+* IRQ service: U = our statics.  Drain up to 10 result bytes into
+* V.Result0/V.ResultBuf, then wake the waiter.  A result with no
+* active command is stale; drain and discard it to clear bit 6.
+MdcIRQService       lda       >FM11_MDC_STATUS
+                    bita      #MDCResultReady
+                    beq       MdcIRQOther
+                    tst       V.IRQActive,u
+                    beq       MdcIRQStale
+                    tst       V.IRQDone,u
+                    bne       MdcIRQStale
+                    leax      V.Result0,u
+                    clrb
+MdcIRQCollect       lda       >FM11_MDC_STATUS
+                    bita      #MDCResultReady
+                    beq       MdcIRQWake
+                    pshs      b,x
+                    ldx       #$FFFF
+MdcIRQDataWait      lda       >FM11_MDC_STATUS
+                    bita      #$01
+                    bne       MdcIRQDataRdy
+                    leax      -1,x
+                    bne       MdcIRQDataWait
+                    puls      b,x
+                    bra       MdcIRQWake
+MdcIRQDataRdy       puls      b,x
+                    lda       >FM11_MDC_DATA
+                    sta       ,x+
+                    incb
+                    cmpb      #10
+                    bne       MdcIRQCollect
+MdcIRQWake          stb       V.IRQCount,u
+                    inc       V.IRQDone,u
+                    lda       V.IRQWait,u
+                    beq       MdcIRQAck
+                    clr       V.IRQWait,u
+                    ldb       #S$Wake
+                    os9       F$Send
+MdcIRQAck           clrb
+                    andcc     #^Carry
+                    rts
+MdcIRQStale         ldb       #32
+MdcIRQStaleLoop     lda       >FM11_MDC_STATUS
+                    bita      #MDCResultReady
+                    beq       MdcIRQAck
+                    lda       >FM11_MDC_DATA
+                    decb
+                    bne       MdcIRQStaleLoop
+                    bra       MdcIRQAck
+MdcIRQOther         orcc      #Carry
+                    rts
+
+MdcIRQTerm          pshs      cc,y
+                    orcc      #IntMasks
+                    clr       V.IRQWait,u
+                    clr       V.IRQActive,u
+                    tst       V.IRQRegistered,u
+                    beq       MdcIRQTermDone
+                    clr       V.IRQRegistered,u
+                    ldd       #FM11_MDC_STATUS
+                    ldx       #0
+                    os9       F$IRQ
+MdcIRQTermDone      puls      cc,y
                     rts
 
                     emod
