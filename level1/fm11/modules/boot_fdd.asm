@@ -139,6 +139,9 @@ HWGotSide           stb       >FM11_MFDC_SIDE
 HWReadError         lda       #$FF
                     sta       CurCylinder,u
                     clr       >FM11_DMA0_MODE
+                    lda       #$D0
+                    sta       >FM11_MFDC_CMD
+                    lda       >FM11_MFDC_CMD
                     orcc      #Carry
                     ldb       #E$Read
                     rts
@@ -216,7 +219,12 @@ HWSeekKnown         sta       >FM11_MFDC_TRACK
                     sta       CurCylinder,u
 HWSeekDone          andcc     #^Carry
                     puls      a,x,pc
-HWSeekFail          orcc      #Carry
+HWSeekFail          lda       #$D0
+                    sta       >FM11_MFDC_CMD
+                    lda       >FM11_MFDC_CMD
+                    lda       #$FF
+                    sta       CurCylinder,u
+                    orcc      #Carry
                     puls      a,x,pc
 
 * Type I operations do not use DMA. Allow BUSY to assert, then wait

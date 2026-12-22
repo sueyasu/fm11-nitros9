@@ -122,7 +122,7 @@ S2Cyl               cmpx      #D2SectorsPerCyl
                     inca
                     lbra       S2Cyl
 S2GotCyl            lbsr      SeekCylinder
-                    lbcs      SeekReadError
+                    lbcs      SeekError
 
                     cmpx      #D2SectorsPerSide
                     lblo       S2Side0
@@ -154,7 +154,7 @@ SHCyl               cmpx      #HD2SectorsPerCyl
                     inca
                     lbra       SHCyl
 SHGotCyl            lbsr      SeekCylinder
-                    lbcs      SeekReadError
+                    lbcs      SeekError
 
                     cmpx      #HD2SectorsPerSide
                     lblo       SHSide0
@@ -520,7 +520,8 @@ WaitWriteDone       puls      x
                     andcc     #^Carry
                     rts
 
-WriteSector
+WriteSector         lbsr      CheckWriteProtect
+                    lbcs      SectorErrAbort
                     lbsr      FloppyUnitA
                     cmpa      #4
                     lbhs      WriteSector2HD
@@ -655,6 +656,48 @@ WriteLoop           leax      WriteSector,pcr
                     clrb
                     andcc     #^Carry
 WriteExit           rts
+
+********************************************************************
+* CheckWriteProtect - refresh Type I status with FORCE INTERRUPT and
+* reject write-protected / not-ready media before any write transfer
+* starts, so FORMAT and cache flushes fail immediately with the
+* correct error instead of a generic write error mid-transfer.
+* Exit: C clear if writable; C set, B=E$WP/E$NotRdy/E$Unit.
+********************************************************************
+CheckWriteProtect   lbsr      FloppyUnitA
+                    cmpa      #4
+                    bhs       CWP_Std
+                    lda       #$D0
+                    sta       >FM11_MFDC_CMD
+                    ldb       #16
+CWP_MiniDelay       decb
+                    bne       CWP_MiniDelay
+                    lda       >FM11_MFDC_STATUS
+                    bra       CWP_Test
+CWP_Std             cmpa      #8
+                    bhs       CWP_BadUnit
+                    lda       #$D0
+                    sta       >FM11_FDC_CMD
+                    ldb       #16
+CWP_StdDelay        decb
+                    bne       CWP_StdDelay
+                    lda       >FM11_FDC_CMD
+CWP_Test            bita      #$80
+                    bne       CWP_NotRdy
+                    bita      #$40
+                    bne       CWP_WP
+                    clrb
+                    andcc     #^Carry
+                    rts
+CWP_NotRdy          ldb       #E$NotRdy
+                    orcc      #Carry
+                    rts
+CWP_WP              ldb       #E$WP
+                    orcc      #Carry
+                    rts
+CWP_BadUnit         ldb       #E$Unit
+                    orcc      #Carry
+                    rts
 
 * Classify only useful hardware errors; generic read/write errors remain
 * sufficient for timeout, lost data and incomplete DMA.
@@ -1181,6 +1224,8 @@ LWTSizeReady        std       V.WTrkLen,u
                     lbsr      FloppyUnitA
                     ora       #FM11_MFDC_MOTOR
                     sta       >FM11_MFDC_DRIVE
+                    lbsr      CheckWriteProtect
+                    lbcs      LWTIOErrorKeep
 
                     ldd       V.WTrkBlk,u
                     lslb                ; first 4 KiB page = 2 * 8 KiB block
@@ -1237,6 +1282,8 @@ LWTSetDensity       stb       >FM11_FDC_SIDE
                     lbsr      FloppyUnitA
                     suba      #4
                     sta       >FM11_FDC_DRIVE
+                    lbsr      CheckWriteProtect
+                    lbcs      LWTIOErrorKeep
 
                     ldd       V.WTrkBlk,u
                     lslb                ; first 4 KiB page = 2 * 8 KiB block
@@ -1288,6 +1335,12 @@ LWTCheckCount       lbhi      LWTIOError
 LWTSuccess          lbsr      LWTFreeRAM
                     lbra      StatOK
 
+LWTIOErrorKeep      pshs      b
+                    lbsr      DiskIOFailed
+                    lbsr      LWTFreeRAM
+                    puls      b
+                    orcc      #Carry
+                    rts
 LWTIOError          lbsr      DiskIOFailed
                     ldb       #E$Write
                     pshs      b
@@ -1388,7 +1441,7 @@ SeekDone            clrb
                     puls      a,x,y,pc
 SeekFail            lda       #$FF
                     sta       ,x
-                    ldb       #E$Write
+                    ldb       #E$Seek
                     orcc      #Carry
                     puls      a,x,y
                     lbsr      DiskIOFailed
@@ -1397,8 +1450,7 @@ SeekBadUnit         ldb       #E$Unit
                     orcc      #Carry
                     puls      a,x,y,pc
 
-SeekReadError       ldb       #E$Read
-                    orcc      #Carry
+SeekError           orcc      #Carry
                     rts
 SeekWriteError      orcc      #Carry
                     rts

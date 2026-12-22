@@ -107,7 +107,7 @@ S2_Cyl              cmpx      #D2SectorsPerCyl
                     inca
                     bra       S2_Cyl
 S2_GotCyl           lbsr      SeekCylinder
-                    lbcs      SeekReadError
+                    lbcs      SeekError
                     cmpx      #D2SectorsPerSide
                     blo       S2_Side0
                     leax      -D2SectorsPerSide,x
@@ -138,7 +138,7 @@ SH_Cyl              cmpx      #HD2SectorsPerCyl
                     inca
                     bra       SH_Cyl
 SH_GotCyl           lbsr      SeekCylinder
-                    lbcs      SeekReadError
+                    lbcs      SeekError
                     cmpx      #HD2SectorsPerSide
                     blo       SH_Side0
                     leax      -HD2SectorsPerSide,x
@@ -293,7 +293,9 @@ ReadError           ldb       #E$Read
 ********************************************************************
 * Write one physical 256-byte sector through the selected controller.
 ********************************************************************
-WriteSector         lbsr      FloppyUnitA
+WriteSector         lbsr      CheckWriteProtect
+                    lbcs      SectorErrAbort
+                    lbsr      FloppyUnitA
                     cmpa      #4
                     bhs       Write2HD
 
@@ -462,6 +464,48 @@ LL_WRLOOP           leax      WriteSector,pcr
                     clrb
                     andcc     #^Carry
 LL_WREXIT           rts
+
+********************************************************************
+* CheckWriteProtect - refresh Type I status with FORCE INTERRUPT and
+* reject write-protected / not-ready media before any write transfer
+* starts, so FORMAT and cache flushes fail immediately with the
+* correct error instead of a generic write error mid-transfer.
+* Exit: C clear if writable; C set, B=E$WP/E$NotRdy/E$Unit.
+********************************************************************
+CheckWriteProtect   lbsr      FloppyUnitA
+                    cmpa      #4
+                    bhs       CWP_Std
+                    lda       #$D0
+                    sta       >FM11_MFDC_CMD
+                    ldb       #16
+CWP_MiniDelay       decb
+                    bne       CWP_MiniDelay
+                    lda       >FM11_MFDC_STATUS
+                    bra       CWP_Test
+CWP_Std             cmpa      #8
+                    bhs       CWP_BadUnit
+                    lda       #$D0
+                    sta       >FM11_FDC_CMD
+                    ldb       #16
+CWP_StdDelay        decb
+                    bne       CWP_StdDelay
+                    lda       >FM11_FDC_CMD
+CWP_Test            bita      #$80
+                    bne       CWP_NotRdy
+                    bita      #$40
+                    bne       CWP_WP
+                    clrb
+                    andcc     #^Carry
+                    rts
+CWP_NotRdy          ldb       #E$NotRdy
+                    orcc      #Carry
+                    rts
+CWP_WP              ldb       #E$WP
+                    orcc      #Carry
+                    rts
+CWP_BadUnit         ldb       #E$Unit
+                    orcc      #Carry
+                    rts
 
 * Classify only useful hardware errors; generic read/write errors remain
 * sufficient for timeout, lost data and incomplete DMA.
@@ -722,6 +766,8 @@ LWT_2D              ldx       PD.RGS,y
                     lbsr      FloppyUnitA
                     ora       #FM11_MFDC_MOTOR
                     sta       >FM11_MFDC_DRIVE
+                    lbsr      CheckWriteProtect
+                    lbcs      LWT_ErrorKeep
                     ldx       R$X,x
                     clr       >FM11_DMA0_ADDR_H
                     stx       >FM11_DMA0_ADDR_M
@@ -764,6 +810,8 @@ LWTSetDensity       stb       >FM11_FDC_SIDE
                     lbsr      FloppyUnitA
                     suba      #4
                     sta       >FM11_FDC_DRIVE
+                    lbsr      CheckWriteProtect
+                    lbcs      LWT_ErrorKeep
                     ldx       R$X,x
                     clr       >FM11_DMA1_ADDR_H
                     stx       >FM11_DMA1_ADDR_M
@@ -800,6 +848,11 @@ LWTCheckMFM         ldd       >FM11_DMA1_COUNT_H
 LWTCheckCount       lbhi      LWT_Error
                     lbra      ss_ok
 
+LWT_ErrorKeep       pshs      b
+                    lbsr      AbortTransfer
+                    puls      b
+                    orcc      #Carry
+                    rts
 LWT_Error           lbsr      AbortTransfer
                     orcc      #Carry
                     ldb       #E$Write
@@ -852,9 +905,12 @@ SeekKnown           sta       1,y
 SeekDone            clrb
                     andcc     #^Carry
                     puls      a,x,y,pc
-SeekFail            lda       #$FF
+SeekFail            lda       #$D0
+                    sta       ,y
+                    lda       ,y
+                    lda       #$FF
                     sta       ,x
-                    ldb       #E$Write
+                    ldb       #E$Seek
                     orcc      #Carry
                     puls      a,x,y
                     rts
@@ -862,8 +918,7 @@ SeekBadUnit         ldb       #E$Unit
                     orcc      #Carry
                     puls      a,x,y,pc
 
-SeekReadError       ldb       #E$Read
-                    orcc      #Carry
+SeekError           orcc      #Carry
                     rts
 SeekWriteError      orcc      #Carry
                     rts
