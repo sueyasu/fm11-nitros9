@@ -16,6 +16,7 @@
 
 BootReserveSectors  equ       32
 MDCResultReady      equ       $40
+MDCCommandReady     equ       $80
 MDCError            equ       $80
 MDCBinaryMask       equ       $70
 MDCDMA2Select       equ       $20
@@ -35,6 +36,7 @@ LSN0Ptr             rmb       2
 ddtks               rmb       1
 ddfmt               rmb       1
 BootUnitBit         rmb       1
+readycnt            rmb       1
 size                equ       .
 
 name                fcs       /Boot/
@@ -56,6 +58,8 @@ HWInit              lda       >$FD23
                     lsra
                     ora       #MDCDMA2Select
                     sta       >FM11_MDC_SELECT
+                    lbsr      WaitReady
+                    bcs       HWInitExit
                     lda       #FM11_MDC_SETCMASK
                     sta       >FM11_MDC_CMD
                     lda       BootUnitBit,u
@@ -63,6 +67,7 @@ HWInit              lda       >$FD23
                     sta       >FM11_MDC_DATA
                     clr       >FM11_MDC_DATA
                     lbra      WaitResult
+HWInitExit          rts
 
 HWTerm              rts
 
@@ -79,7 +84,8 @@ HWRead              pshs      b
                     puls      b
                     adcb      #0
                     pshs      b,x
-
+                    lbsr      WaitReady
+                    bcs       HWR_BadStack
                     ldx       blockloc,u
                     bsr       SetupDMA2
 
@@ -108,7 +114,9 @@ HWRead              pshs      b
                     bne       HWR_Bad
                     ldx       blockloc,u
                     rts
-HWR_Bad             orcc      #Carry
+HWR_BadStack        leas      3,s
+HWR_Bad             clr       >FM11_DMA2_MODE
+                    orcc      #Carry
                     ldb       #E$Read
                     rts
 
@@ -180,6 +188,33 @@ WR_Error            orcc      #Carry
                     ldb       #E$Read
                     rts
 
+
+* WaitReady - drain any stale MDC result, then wait (bounded) for the
+* command-ready status bit before issuing a new command.
+* Exit: C clear if ready; C set, B=E$NotRdy on timeout.  Clobbers A,B,X.
+WaitReady           lda       #64
+                    sta       readycnt,u
+WRdy_Outer          ldx       #$FFFF
+WRdy_Wait           lda       >FM11_MDC_STATUS
+                    bita      #MDCResultReady
+                    bne       WRdy_Drain
+                    bita      #MDCCommandReady
+                    bne       WRdy_OK
+                    leax      -1,x
+                    bne       WRdy_Wait
+                    dec       readycnt,u
+                    bne       WRdy_Outer
+                    orcc      #Carry
+                    ldb       #E$NotRdy
+                    rts
+WRdy_Drain          ldb       #10
+WRdy_DrLoop         lda       >FM11_MDC_DATA
+                    decb
+                    bne       WRdy_DrLoop
+                    bra       WRdy_Wait
+WRdy_OK             clrb
+                    andcc     #^Carry
+                    rts
 Address             fdb       FM11_MDC_CMD
 
                     emod

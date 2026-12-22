@@ -19,6 +19,7 @@
 
 HDDBaseDrive        equ       4
 MDCResultReady      equ       $40
+MDCCommandReady     equ       $80
 MDCError            equ       $80
 MDCBinaryMask       equ       $70
 MDCDMA2Select       equ       $20
@@ -38,6 +39,9 @@ atrv                set       ReEnt+rev
 V.LocalSect         rmb       3
 V.LocalCnt          rmb       1
 V.LocalBuf          rmb       2
+V.Attempts          rmb       1
+V.ReadyCnt          rmb       1
+V.Result0           rmb       1
 V.AssetBlk          rmb       2
 V.AssetMap          rmb       2
 V.AssetLen          rmb       2
@@ -57,7 +61,8 @@ ll_init             clrb
                     andcc     #^Carry
                     rts
 
-ll_term             clrb
+ll_term             clr       >FM11_DMA2_MODE
+                    clrb
                     andcc     #^Carry
                     rts
 
@@ -95,6 +100,7 @@ WR_Wait             lda       >FM11_MDC_STATUS
                     ldb       #E$NotRdy
                     rts
 WR_Ready            lda       >FM11_MDC_DATA
+                    sta       V.Result0,u
                     pshs      a
                     ldb       #9
 WR_Drain            lda       >FM11_MDC_DATA
@@ -107,7 +113,47 @@ WR_Drain            lda       >FM11_MDC_DATA
                     andcc     #^Carry
                     rts
 WR_Error            orcc      #Carry
+                    ldb       #E$Read
+                    rts
+
+
+********************************************************************
+* WaitReady - drain any stale MDC result, then wait (bounded) for the
+* command-ready status bit before issuing a new command.  A result
+* left over from a timed-out command must never be mistaken for the
+* next command's result.
+* Exit: C clear if ready; C set, B=E$NotRdy on timeout.
+* Clobbers A,B,X.  Y (path descriptor) is preserved.
+********************************************************************
+WaitReady           lda       #64
+                    sta       V.ReadyCnt,u
+WRdy_Outer          ldx       #$FFFF
+WRdy_Wait           lda       >FM11_MDC_STATUS
+                    bita      #MDCResultReady
+                    bne       WRdy_Drain
+                    bita      #MDCCommandReady
+                    bne       WRdy_OK
+                    leax      -1,x
+                    bne       WRdy_Wait
+                    dec       V.ReadyCnt,u
+                    bne       WRdy_Outer
+                    orcc      #Carry
                     ldb       #E$NotRdy
+                    rts
+WRdy_Drain          ldb       #10
+WRdy_DrLoop         lda       >FM11_MDC_DATA
+                    decb
+                    bne       WRdy_DrLoop
+                    bra       WRdy_Wait
+WRdy_OK             clrb
+                    andcc     #^Carry
+                    rts
+
+********************************************************************
+* StopDMA2 - disable DMA channel 2 so a late MDC completion cannot
+* transfer into a buffer the caller has already reused.
+********************************************************************
+StopDMA2            clr       >FM11_DMA2_MODE
                     rts
 
 ********************************************************************
@@ -116,6 +162,8 @@ WR_Error            orcc      #Carry
 SetBinary           lbsr      SelectDrive
                     bcs       SB_Exit
                     pshs      a
+                    lbsr      WaitReady
+                    bcs       SB_Fail
                     lda       #FM11_MDC_SETCMASK
                     sta       >FM11_MDC_CMD
                     puls      a
@@ -125,6 +173,8 @@ SetBinary           lbsr      SelectDrive
                     clr       >FM11_MDC_DATA
                     lbsr      WaitResult
 SB_Exit             rts
+SB_Fail             puls      a
+                    rts
 
 ********************************************************************
 * SetupDMA2
@@ -215,7 +265,19 @@ SendRWParams        lbsr      SelectDrive
                     andcc     #^Carry
 SRP_Exit            rts
 
-ReadSector          lbsr      SetBinary
+ReadSector          lda       #3
+                    sta       V.Attempts,u
+RS_Retry          lbsr      ReadOnce
+                    bcc       RS_Done
+                    cmpb      #E$Unit
+                    beq       RS_Done
+                    dec       V.Attempts,u
+                    bne       RS_Retry
+RS_Done           rts
+
+ReadOnce          lbsr      SetBinary
+                    bcs       RS_Error
+                    lbsr      WaitReady
                     bcs       RS_Error
                     ldx       V.LocalBuf,u
                     clra
@@ -228,18 +290,36 @@ ReadSector          lbsr      SetBinary
                     bcs       RS_Error
                     lda       >FM11_DMA2_MODE
                     bita      #FM11_DMA_DONE
-                    beq       RS_Error
+                    beq       RS_DMAErr
                     lda       >FM11_DMA2_COUNT_H
                     ora       >FM11_DMA2_COUNT_L
-                    bne       RS_Error
+                    bne       RS_DMAErr
                     clrb
                     andcc     #^Carry
                     rts
-RS_Error            orcc      #Carry
+RS_DMAErr           ldb       #E$Read
+RS_Error            lbsr      StopDMA2
+                    cmpb      #E$Unit
+                    beq       RS_KeepErr
+                    cmpb      #E$NotRdy
+                    beq       RS_KeepErr
                     ldb       #E$Read
+RS_KeepErr          orcc      #Carry
                     rts
 
-WriteSector         lbsr      SetBinary
+WriteSector         lda       #3
+                    sta       V.Attempts,u
+WS_Retry          lbsr      WriteOnce
+                    bcc       WS_Done
+                    cmpb      #E$Unit
+                    beq       WS_Done
+                    dec       V.Attempts,u
+                    bne       WS_Retry
+WS_Done           rts
+
+WriteOnce         lbsr      SetBinary
+                    bcs       WS_Error
+                    lbsr      WaitReady
                     bcs       WS_Error
                     ldx       V.LocalBuf,u
                     lda       #FM11_DMA_DIR_WRITE
@@ -252,15 +332,21 @@ WriteSector         lbsr      SetBinary
                     bcs       WS_Error
                     lda       >FM11_DMA2_MODE
                     bita      #FM11_DMA_DONE
-                    beq       WS_Error
+                    beq       WS_DMAErr
                     lda       >FM11_DMA2_COUNT_H
                     ora       >FM11_DMA2_COUNT_L
-                    bne       WS_Error
+                    bne       WS_DMAErr
                     clrb
                     andcc     #^Carry
                     rts
-WS_Error            orcc      #Carry
+WS_DMAErr           ldb       #E$Write
+WS_Error            lbsr      StopDMA2
+                    cmpb      #E$Unit
+                    beq       WS_KeepErr
+                    cmpb      #E$NotRdy
+                    beq       WS_KeepErr
                     ldb       #E$Write
+WS_KeepErr          orcc      #Carry
                     rts
 
 Advance             inc       V.LocalSect+2,u
@@ -487,7 +573,7 @@ ll_setstat          ldx       PD.RGS,y
                     cmpa      #SS.SQD
                     beq       SS_OK
                     cmpa      #SS.Reset
-                    beq       SS_OK
+                    beq       SS_Reset
                     orcc      #Carry
                     ldb       #E$UnkSvc
                     rts
@@ -518,6 +604,11 @@ SS_HDIOExit         pshs      b
                     orcc      #Carry
 SS_HDExit           rts
 
+SS_Reset            lbsr      SelectDrive
+                    bcs       SS_ResetExit
+                    clr       >FM11_DMA2_MODE
+                    lbsr      WaitReady
+SS_ResetExit        rts
 SS_OK               clrb
                     andcc     #^Carry
                     rts
