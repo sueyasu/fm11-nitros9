@@ -35,6 +35,7 @@ name                fcs       /Boot/
                     fcb       edition
 LSN24BIT            equ       1
 FLOPPY              equ       0
+FM11BootSeek        equ       1                   check all HWRead failures
 
 HWInit              lda       >$FD23
                     coma

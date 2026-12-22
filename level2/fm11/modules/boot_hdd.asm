@@ -44,6 +44,7 @@ name                fcs       /Boot/
 
 LSN24BIT            equ       1
 FLOPPY              equ       0
+FM11BootSeek        equ       1                   check all HWRead failures
 
 * Re-establish binary sector addressing for the OS9Boot phase.  The IPL also
 * selects this mode, but the Boot module must not depend on controller state
