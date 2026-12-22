@@ -1,5 +1,12 @@
 # FM-11 interrupt-driven console input: investigation notes (2026-11-29)
 
+> **Status:** The OPT-4B IRQ-driven console described at the end of
+> this document is implemented in both Level 1 and Level 2
+> fm11console.  Earlier sections that recommend retaining polling
+> until the interrupt route is verified are superseded investigation
+> history; the polling path remains only as a fallback when IRQ
+> registration fails.
+
 ## Background
 
 Fujitsu Japanese CP/M-86 V1.1 L3.0 boots with both stock ROMs but the CCP

@@ -18,7 +18,7 @@ Level 1 and Level 2 support the following devices:
 
 - Motorola 6809 / Hitachi HD63C09
 - FM-11 local console
-- USART0 serial terminal
+- USART0 serial terminal (fixed 9600 bps 8N1, polling; baud-rate changes are not supported)
 - Four 5.25-inch 2D floppy drives
 - Four 5.25-inch 2HD floppy drives
 - Fujitsu hard disks for FM-11 (one in Level 1, four in Level 2)

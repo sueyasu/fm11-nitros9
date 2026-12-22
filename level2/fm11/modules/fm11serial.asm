@@ -16,6 +16,8 @@ StatReg             equ       CtrlReg
 
 StatTxRdy           equ       $01
 StatRxRdy           equ       $02
+StatRxErr           equ       $38                   PE|OE|FE
+CmdEnable           equ       $37                   TxEN|DTR|RxEN|ER|RTS
 
                     org       V.SCF
 MemSize             equ       .
@@ -48,14 +50,44 @@ Read                pshs      dp
                     tfr       u,d
                     tfr       a,dp
                     ldx       <V.PORT
-ReadWait            lda       StatReg,x
+* Busy-poll briefly first: at 9600 bps a character arrives every
+* ~1 ms, far inside one 20 ms tick, and the 8251 has no FIFO, so
+* sleeping a whole tick between polls overruns reception on real
+* hardware.  Only yield after the spin budget is exhausted, and
+* honour a signal that interrupts the sleep.
+ReadWait            ldx       #4000
+                    pshs      x
+ReadSpin            ldx       <V.PORT
+                    lda       StatReg,x
+                    bita      #StatRxErr
+                    bne       ReadErr
                     bita      #StatRxRdy
                     bne       ReadReady
-                    ldx       #1
+                    ldx       ,s
+                    leax      -1,x
+                    stx       ,s
+                    bne       ReadSpin
+                    leas      2,s
+ReadYield           ldx       #1
                     os9       F$Sleep
-                    ldx       <V.PORT
+                    bcs       ReadAbort
                     bra       ReadWait
-ReadReady           lda       DataReg,x
+ReadErr             lda       #CmdEnable
+                    sta       CtrlReg,x
+                    lda       DataReg,x
+                    ldx       ,s
+                    leax      -1,x
+                    stx       ,s
+                    bne       ReadSpin
+                    leas      2,s
+                    bra       ReadYield
+ReadReady           leas      2,s
+                    lda       DataReg,x
+                    clrb
+                    andcc     #^Carry
+                    puls      dp,pc
+ReadAbort           orcc      #Carry
+                    puls      dp,pc
                     clrb
                     andcc     #^Carry
                     puls      dp,pc
@@ -66,16 +98,34 @@ Write               pshs      dp
                     tfr       a,dp
                     puls      a
                     ldx       <V.PORT
-WriteWait           ldb       StatReg,x
+* Same spin-then-yield policy as Read: TXRDY at 9600 bps recurs
+* every ~1 ms, so tick-granularity sleeping caps output near
+* 50 cps on real hardware.
+                    pshs      a
+WriteWait           ldx       #4000
+                    pshs      x
+WriteSpin           ldx       <V.PORT
+                    ldb       StatReg,x
                     bitb      #StatTxRdy
                     bne       WriteReady
-                    pshs      a
+                    ldx       ,s
+                    leax      -1,x
+                    stx       ,s
+                    bne       WriteSpin
+                    leas      2,s
                     ldx       #1
                     os9       F$Sleep
-                    puls      a
-                    ldx       <V.PORT
+                    bcs       WriteAbort
                     bra       WriteWait
-WriteReady          sta       DataReg,x
+WriteReady          leas      2,s
+                    puls      a
+                    sta       DataReg,x
+                    clrb
+                    andcc     #^Carry
+                    puls      dp,pc
+WriteAbort          leas      1,s
+                    orcc      #Carry
+                    puls      dp,pc
                     clrb
                     andcc     #^Carry
                     puls      dp,pc
