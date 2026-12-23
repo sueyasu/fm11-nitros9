@@ -76,23 +76,24 @@ DISTROVER  = $(DISTRONAME)_$(NITROS9VER)_$(RECIPE)
 # Module groups (bare names, built into $(MODDIR))
 # ---------------------------------------------------------------------------
 
-# PATA IDE partition descriptors: master /I0-/I7 are always present; the
-# slave /J0-/J7 descriptors are wired in only on the mega images (MEGA=1,
-# set in mega.mak).  Slave IDE is untested on hardware, so the base images
-# leave the eight slave descriptors out of the bootfile.
+# PATA IDE partition descriptors, /I for the master drive and /J for the
+# slave: all eight of each on Level 2, the first two of each on Level 1,
+# whose module directory holds only 64 modules.
+ifeq ($(LEVEL),2)
 IDE_PARTS = i0_pt.dd i1_pt.dd i2_pt.dd i3_pt.dd \
-            i4_pt.dd i5_pt.dd i6_pt.dd i7_pt.dd
-ifeq ($(MEGA),1)
-IDE_PARTS += j0_pt.dd j1_pt.dd j2_pt.dd j3_pt.dd \
-             j4_pt.dd j5_pt.dd j6_pt.dd j7_pt.dd
+            i4_pt.dd i5_pt.dd i6_pt.dd i7_pt.dd \
+            j0_pt.dd j1_pt.dd j2_pt.dd j3_pt.dd \
+            j4_pt.dd j5_pt.dd j6_pt.dd j7_pt.dd
+else
+IDE_PARTS = i0_pt.dd i1_pt.dd j0_pt.dd j1_pt.dd
 endif
 
 # /DD follows the boot transport: DriveWire drive 0 (ddx0.dd, driver rbdw)
 # for DriveWire builds, the PATA master otherwise (ddi0_pt.dd, llide_pt).
 # A DriveWire board with no PATA drive would otherwise hang on the first
 # /DD access (chd /DD at coldstart, chx /dd/cmds in startup) spinning in
-# the IDE driver.  The IDE partition descriptors /I0-/I7 stay in the boot
-# file either way, dormant until an HD is attached.
+# the IDE driver.  The IDE partition descriptors stay in the boot file
+# either way, dormant until an HD is attached.
 ifeq ($(BOOTDEV),dw)
 DEFAULT_DD = ddx0.dd
 else
@@ -117,20 +118,25 @@ GFX      = vtio_picothing.dr copico term_gfx.dd
 # driver keeps a single owner of the pico's one keyboard stream.
 WIN      = vconw.dr w0_pt.dd \
            w1_pt.dd w2_pt.dd w3_pt.dd w4_pt.dd w5_pt.dd w6_pt.dd w7_pt.dd
-# Extra DriveWire descriptors (loadable).  The mega images instead build
-# every DriveWire virtual channel into the bootfile, where it can be
+# Extra DriveWire descriptors (loadable).  The Level 2 mega images instead
+# build every DriveWire virtual channel into the bootfile, where it can be
 # attached: the wildcard /N, /N1-/N13, /MIDI and the virtual windows
 # /Z1-/Z7.  The DriveWire /Term stays loadable, as it would clash with
 # the console's /Term.
 ifeq ($(MEGA),1)
-DW_EXTRA = ddx0.dd term_scdwv.dt clock2_dw
-DW      += scdwv.dr n_scdwv.dd \
+DW_CHANNELS = scdwv.dr n_scdwv.dd \
            n1_scdwv.dd n2_scdwv.dd n3_scdwv.dd n4_scdwv.dd \
            n5_scdwv.dd n6_scdwv.dd n7_scdwv.dd n8_scdwv.dd \
            n9_scdwv.dd n10_scdwv.dd n11_scdwv.dd n12_scdwv.dd \
            n13_scdwv.dd midi_scdwv.dd \
            z1_scdwv.dd z2_scdwv.dd z3_scdwv.dd z4_scdwv.dd \
            z5_scdwv.dd z6_scdwv.dd z7_scdwv.dd
+DW_EXTRA = ddx0.dd term_scdwv.dt clock2_dw
+ifeq ($(LEVEL),2)
+DW      += $(DW_CHANNELS)
+else
+DW_EXTRA += $(DW_CHANNELS)
+endif
 else
 DW_EXTRA = ddx0.dd scdwv.dr term_scdwv.dt n_scdwv.dd \
            n1_scdwv.dd n2_scdwv.dd n3_scdwv.dd n4_scdwv.dd clock2_dw
@@ -158,10 +164,13 @@ BOOTFILE = krn krnp2 init ioman $(SYSGO) $(CLOCK) $(SCF) $(RBF_CORE) \
 endif
 
 # Loadable modules placed in /Modules.  The Level 2 base image carries the
-# graphical console and the extra DriveWire descriptors; the Level 1 base
-# floppy has no /Modules directory.
+# graphical console and the extra DriveWire descriptors; the Level 1 mega
+# images carry the DriveWire descriptors only, and the Level 1 base floppy
+# has no /Modules directory.
 ifeq ($(LEVEL),2)
 LOADMODS = $(GFX) $(DW_EXTRA)
+else ifeq ($(MEGA),1)
+LOADMODS = $(DW_EXTRA)
 else
 LOADMODS =
 endif
@@ -196,7 +205,7 @@ endif
 
 CMDS_DISK = $(CMDS) $(CMDS_MERGED)
 
-SHELLMODS = shellplus echo iniz link load save unlink
+SHELLMODS = shellplus echo iniz link load save
 UTILPAK1  = attr copy date del deldir dir display list makdir mdir \
             merge mfree procs rename tmode unlink
 
@@ -268,41 +277,41 @@ $(MODDIR)/wgfx: wgfxdat.asm
 $(MODDIR)/gemtest: gemtestdat.asm
 
 # PATA IDE descriptors: DD = default drive, I0-I7 = master partitions
-# (SOFF1 steps by $20), J0-J7 = slave partitions (DRVID=1).
+# (SOFF1 steps by $10, 512 MB), J0-J7 = slave partitions (DRVID=1).
 $(MODDIR)/ddi0_pt.dd: ptidedesc.asm | $(MODDIR)
 	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDD=1
 $(MODDIR)/i0_pt.dd: ptidedesc.asm | $(MODDIR)
 	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x00
 $(MODDIR)/i1_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x20
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x10
 $(MODDIR)/i2_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x40
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x20
 $(MODDIR)/i3_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x60
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x30
 $(MODDIR)/i4_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x80
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x40
 $(MODDIR)/i5_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0xA0
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x50
 $(MODDIR)/i6_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0xC0
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x60
 $(MODDIR)/i7_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0xE0
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DSOFF1=0x70
 $(MODDIR)/j0_pt.dd: ptidedesc.asm | $(MODDIR)
 	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x00
 $(MODDIR)/j1_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x20
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x10
 $(MODDIR)/j2_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x40
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x20
 $(MODDIR)/j3_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x60
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x30
 $(MODDIR)/j4_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x80
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x40
 $(MODDIR)/j5_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0xA0
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x50
 $(MODDIR)/j6_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0xC0
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x60
 $(MODDIR)/j7_pt.dd: ptidedesc.asm | $(MODDIR)
-	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0xE0
+	$(AS) $(ASOUT)$@ $< $(AFLAGS) -DDRVID=1 -DSOFF1=0x70
 
 # RAM disk (shared from the CoCo 3 tree)
 $(MODDIR)/rammer.dr: $(L2D)/coco3/modules/rammer.asm | $(MODDIR)
@@ -521,6 +530,17 @@ $(DSKIMAGE): $(DSK_PREREQS)
 	$(MAKDIR) $@,PLAY
 	$(CPL) $(PLAY_FILES) $@,PLAY
 	$(OS9ATTR_TEXT) $(foreach f,$(notdir $(PLAY_FILES)),$@,PLAY/$(f))
+ifneq ($(strip $(LOADMODS)),)
+	$(MAKDIR) $@,Modules
+	$(OS9COPY) $(addprefix $(MODDIR)/,$(LOADMODS)) $@,Modules
+	$(OS9ATTR_EXEC) $(foreach m,$(LOADMODS),$@,Modules/$(m))
+endif
+ifneq ($(strip $(BASIC09_SAMPLES)),)
+	$(MAKDIR) $@,BASIC09
+	$(CPL) $(BASIC09_SAMPLES) $@,BASIC09
+	$(OS9ATTR_TEXT) $(foreach f,$(notdir $(BASIC09_SAMPLES)),$@,BASIC09/$(f))
+endif
+	$(call RECIPE_INSTALL,$@)
 endif
 
 # ---- system support files ------------------------------------------------

@@ -25,6 +25,8 @@ export NITROS9DIR=$HOME/nitros9
 | [`l1dw_6309/`](l1dw_6309/) | 1 | 6309 | DriveWire | `NOS9_6309_L1_DEV_picothing_dw.dsk` |
 | [`l2_6309/`](l2_6309/)   | 2 | 6309 | PATA IDE  | `NOS9_6309_L2_DEV_picothing.dsk` |
 | [`l2dw_6309/`](l2dw_6309/) | 2 | 6309 | DriveWire | `NOS9_6309_L2_DEV_picothing_dw.dsk` |
+| [`l1_mega/`](l1_mega/)   | 1 | 6809 | PATA IDE  | `NOS9_6809_L1_DEV_picothing_mega.dsk` |
+| [`l1dw_mega/`](l1dw_mega/) | 1 | 6809 | DriveWire | `NOS9_6809_L1_DEV_picothing_dw_mega.dsk` |
 | [`l2_mega/`](l2_mega/)   | 2 | 6809 | PATA IDE  | `NOS9_6809_L2_DEV_picothing_mega.dsk` |
 | [`l2dw_mega/`](l2dw_mega/) | 2 | 6809 | DriveWire | `NOS9_6809_L2_DEV_picothing_dw_mega.dsk` |
 
@@ -95,28 +97,98 @@ at the Pico's monitor: `nitros9 ide` or `nitros9 drivewire`.
 
 ## Expanded "mega" images
 
-`l2_mega/` and `l2dw_mega/` build the standard Level 2 IDE and DriveWire
-images onto a **4 MB** solid-state volume (`os9 format -e -l16384`, 16384
-256-byte sectors) with an expanded software set drawn from the sibling
-`nitros9-languages` checkout:
+`l2_mega/`, `l2dw_mega/`, `l1_mega/` and `l1dw_mega/`, with their `_6309`
+forms, build the standard IDE and DriveWire images as a whole drive of 512 MiB
+partitions: **4 GiB** on Level 2, for `/I0`-`/I7`, and **1 GiB** on Level 1, for
+`/I0` and `/I1`. Partition 0 holds the system, with an expanded software set
+drawn from the sibling `nitros9-languages` checkout, and the others are
+formatted and empty. The image is a sparse file, so it takes up only a few
+megabytes until it is copied to a drive. A DriveWire server shows partition 0
+only. The software is:
 
 - **BASIC09** — the Microware BASIC09 interpreter, the `RunB` runtime, and
   the sample programs (installed under `/BASIC09`).
 - **The OS-9 C compiler** — its `CMDS`, `LIB`, `DEFS` and `SOURCES` trees
   dsaved onto the disk from the `nitros9-languages/ccompiler` build.
-- The standard `cputype` and `reboot` commands, which the base Level 2
-  command list omits.
+- **c3 (C-Cubed)** — from the `nitros9-languages/c3` build: its commands and
+  the Microware `rma`, `rlink`, `mold` and `rdump` in `/CMDS`, and its
+  headers and sources under `/C3`, apart from the C compiler's `DEFS` and
+  `LIB`. The C libraries are built on the target, once, before the first
+  compile: `chx /dd/cmds; chd /dd/c3/src; shell <mklibs`. The r-utils come
+  from a CoCo C checkout that the build fetches into `.external/`.
+- **ar** — Carl Kreider's OS-9 archiver (`.ar` files, LZ compression), as
+  K&R C source only, in `/SRC/AR`, from the same CoCo C checkout.
+  It links against Carl Kreider's C library (KLibc), for `patmatch`, `strucmp`
+  and the `_gs_*`/`_ss_*` calls, so build KLibc first, copy its `clib.l` to
+  `/dd/lib/kclib.l`, then `chd /dd/src/ar; cc1 -r ar.c arsup.c dir.c`,
+  `cc1 -r lz1.c delz1.c lz1glob.c lz1init.c`, and link as the KLibc README
+  describes, adding `-M=2k`.
+- **MicroEMACS**: source only, in `/SRC/UEMACS`, from a `nitros9-apps` checkout
+  beside this one (`NITROS9_APPS_DIR`). Build it with
+  `chd /dd/src/uemacs; make`, which puts two programs in `/dd/cmds`: `umacs`
+  for a 24x80 ANSI terminal and `umacsc` for the 25x80 Pico-Thing consoles.
+- **ed** — the line editor, from the same `nitros9-apps` checkout, ready to
+  run in `/CMDS` (cross-built with c3), and as source in `/SRC/ED`. Build it
+  on the target with `chd /dd/src/ed; make`, which compiles it with `cc1`
+  and puts `ed` in the execution directory.
+- **Carl Kreider's C tools** — from the same `nitros9-apps` checkout, ready to
+  run in `/CMDS` (cross-built with c3), each with its source in `/SRC`:
+  `uniq` (repeated lines), `cb` (C beautifier), `ppc` (paged, numbered C
+  listing), `dgrep` (DECUS grep with regular expressions, named so it does
+  not replace `grep`) and `lb` (splits a ROF library such as `clib.l` into
+  its modules). `chd /dd/src/<tool>; make` builds one with `cc1`.
+- **mroff and man** — Mark Griffith's `mroff` text formatter and `man` page
+  reader, from the same `nitros9-apps` checkout, ready to run in `/CMDS`
+  (cross-built with c3), with their sources in `/SRC/MROFF` and `/SRC/MAN`.
+  Griffith's manual pages for KLibc are in `/TEXT/CLIB` as mroff sources;
+  format them once with `chd /dd/text/clib; make.mans`, after which
+  `man fopen` shows a page and `man -k close` searches the summaries.
+  `man mroff` shows mroff's own manual, from `/TEXT/DOCS`. The `/SRC`
+  copies link against KLibc, so build it first; `make` then links each
+  with `rlink`.
+- **Kermit** — OS-9 Kermit 21.5, public-domain file transfer over a serial
+  line, from the same `nitros9-apps` checkout: ready to run in `/CMDS`
+  (cross-built with c3), with its source, manual and release notes in
+  `/SRC/KERMIT`; `man kermit` shows the manual. On the console, run
+  `kermit -r` or `kermit -s file` and drive the transfer from the terminal's
+  own Kermit; `kermit -l /n1 ...` uses a DriveWire virtual serial channel
+  instead. `chd /dd/src/kermit; make` builds it with `cc1` against KLibc,
+  so build KLibc first.
+- **sort** — a text sort with no limit on the number of lines, from the same
+  `nitros9-apps` checkout: ready to run in `/CMDS` (cross-built with c3), with
+  its source in `/SRC/SORT`. Input too large for memory is sorted in runs in
+  temporary files, in `/r0` if it can be used and otherwise the current
+  directory (`-T` chooses another). `chd /dd/src/sort; make` builds it with
+  `cc1`.
+- **KLibc** — Carl Kreider's C library, a Microware-compatible replacement
+  for `clib.l`, as source in `/SRC/KLIBC` (from `nitros9-languages/ccompiler/klibc`),
+  with its headers added to `/DEFS`. Its makefiles need Tim Kientzle's
+  make, installed as `kmake` (with `/SYS/make.default`) beside the Tandy
+  `make`. Build it on the target with `cc1`:
+  `chx /dd/cmds; chd /dd/src/klibc; kmake`. Its `time.h` replaces the
+  Microware one in `/DEFS`, which it extends. Programs link against it with
+  `rlink` and `/LIB/sys.l`, as `ccompiler/klibc/README.md` describes.
+- On Level 2, the standard `cputype` and `reboot` commands, which the base
+  Level 2 command list omits, and BASIC09's `gfx2`.
 
 Unlike the CoCo 3 and Wildbits mega images, these deliberately leave out
 Forth, the Level 2 BBS, and the Infocom interpreter/stories. The shared
 payload lives in [`mega.mak`](mega.mak); each leaf `recipe.mak` selects the
 boot medium and includes it.
 
-The full payload uses about 0.7 MB, leaving roughly 3.3 MB (~80%) of the
-volume free, so there is ample room to add more software. These recipes
-need the `nitros9-languages` checkout beside the NitrOS-9 tree (override
-`LANGUAGES` for another layout); CI provides it, so both mega images are
-part of the routine CI build.
+Level 1 has about 36 KB of RAM free for all programs together, against a
+64 KB map per process on Level 2, so the Level 1 mega images are mainly a
+larger volume. BASIC09 and `RunB` run, but the compilers do not: `cc1` and
+`c.pass1` alone need about 46 KB, so `cc1` stops with error #207, and the C
+sources on these images cannot be built on them. Level 1's module directory
+holds 64 modules, so it has only `/I0`, `/I1`, `/J0` and `/J1`, and the
+DriveWire channels are not in the bootfile as they are on Level 2; `load`
+them from `/DD/Modules`.
+
+The system and payload use about 6.5 MB of partition 0, so there is ample
+room to add more software. These recipes need the `nitros9-languages`
+checkout beside the NitrOS-9 tree (override `LANGUAGES` for another layout);
+CI provides it, so the mega images are part of the routine CI build.
 
 ```sh
 cd l2_mega

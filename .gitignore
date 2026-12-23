@@ -11,9 +11,11 @@ default.proraw
 .obj/
 .lib/
 .sys/
+.c3/
 recipes/**/cfg/
 recipes/picothing/build-logs/
 recipes/picothing/*/inetd.conf
+recipes/picothing/.external/
 level2/coco3/defs/*.d
 
 # Assembler/linker listings and maps

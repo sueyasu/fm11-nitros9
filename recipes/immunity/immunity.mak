@@ -75,6 +75,8 @@ endif
 # SSFM=1 adds /V9, a text screen on the SuperSprite-FM+ (V9958): 40x24 or
 # 80x24 (SSFM_COLS=40|80), true lower case. CLEAR/SHIFT-CLEAR switch
 # between it and the VDG screens (start a shell with "shell i=/v9&").
+# SSFM=3 is SSFM=1 with /V9 as a bitmap screen (G4 256x192 for 40 columns,
+# G6 512x192 for 80) and 16 colours per character (vdpgfx.asm).
 # SSFM_MPI=1 when the board is jumpered to $FF58-$FF5E (MPI/MultiPack),
 # 0 for $FF78-$FF7E (Y-cable module). SSFM_SLOTSW=1 also selects the
 # board's MPI slot around every VDP access (needed when the board is in
@@ -83,7 +85,7 @@ endif
 # slot 1 = 0, slot 2 = 17, slot 3 = 34, slot 4 = 51.
 # SSFM_DEBUG=1 routes the monitor to the V9958 as soon as /V9 is
 # initialised (INIZ /V9), to test the ports without relying on CLEAR.
-# Needs HIRES=0.
+# Works with the hi-res consoles too (HIRES=42 or 51).
 SSFM ?= 0
 SSFM_COLS ?= 80
 SSFM_MPI ?= 1
@@ -91,17 +93,21 @@ SSFM_SLOTSW ?= 0
 SSFM_SLOT ?= 0
 SSFM_DEBUG ?= 0
 ifneq ($(SSFM),0)
-ifneq ($(HIRES),0)
-$(error SSFM=$(SSFM) needs HIRES=0)
-endif
-AFLAGS_SSFM = -DSSFM=$(SSFM) -DV9COLS=$(SSFM_COLS) -DMPI=$(SSFM_MPI) -DSLOTSW=$(SSFM_SLOTSW) -DV9SLOT=$(SSFM_SLOT) -DSSFMDBG=$(SSFM_DEBUG)
+# SSFM_FAST=1 (SSFM=3): the CPU runs at 1.78 MHz while the V9958 console
+# works (drawing, fills, GPLoad), back to 0.89 MHz when it returns. The
+# VDG screen is garbled meanwhile. Leave it 0 if the machine runs at double
+# speed all the time (it would be slowed down after each command).
+SSFM_FAST ?= 0
+AFLAGS_SSFM = -DSSFM=$(SSFM) -DV9COLS=$(SSFM_COLS) -DMPI=$(SSFM_MPI) -DSLOTSW=$(SSFM_SLOTSW) -DV9SLOT=$(SSFM_SLOT) -DSSFMDBG=$(SSFM_DEBUG) -DV9FAST=$(SSFM_FAST)
 ifeq ($(SSFM),2)
 SSFMDEV =
 AFLAGS_VDG += -DUSEV9=$(SSFM_COLS)
 else ifeq ($(SSFM),1)
 SSFMDEV = ssv9.dw
+else ifeq ($(SSFM),3)
+SSFMDEV = ssv9.dw
 else
-$(error Unsupported SSFM "$(SSFM)"; use SSFM=0, 1 or 2)
+$(error Unsupported SSFM "$(SSFM)"; use SSFM=0, 1, 2 or 3)
 endif
 else
 AFLAGS_SSFM =
@@ -282,16 +288,17 @@ $(MODDIR)/vtio.dr: $(LEVEL2)/coco3/modules/vtio.asm | $(MODDIR)
 HIRES_FLAGS = -DUSEBUFF=$(HIRES_BUFF) -DUSEINV=$(HIRES_INVERSE) \
 	-DUSECODV=$(HIRES_CODV)
 $(MODDIR)/cohr.io: $(L2PMD)/cohr.asm | $(MODDIR)
-	$(AS) $(AFLAGS) $< $(ASOUT)$@ $(HIRES_FLAGS)
+	$(AS) $(AFLAGS) $< $(ASOUT)$@ $(HIRES_FLAGS) $(AFLAGS_SSFM)
 $(MODDIR)/co42.io: $(L2PMD)/cohr.asm $(L2PMD)/co42font.asm | $(MODDIR)
-	$(AS) $(AFLAGS) $< $(ASOUT)$@ $(HIRES_FLAGS) -DUSECO42=1
+	$(AS) $(AFLAGS) $< $(ASOUT)$@ $(HIRES_FLAGS) -DUSECO42=1 $(AFLAGS_SSFM)
+$(MODDIR)/cohr.io $(MODDIR)/co42.io: ssfm.asm vdp9958.asm vdpgfx.asm vdppal.asm vdpfont.asm
 
 # ---------------------------------------------------------------------------
 # Module variants
 
 $(MODDIR)/covdg.io: covdg.asm | $(MODDIR)
 	$(AS) $(AFLAGS) $< $(ASOUT)$@ -DALLCAPS=$(UPPERCASE) $(AFLAGS_SSFM)
-$(MODDIR)/covdg.io: ssfm.asm vdp9958.asm vdpfont.asm
+$(MODDIR)/covdg.io: ssfm.asm vdp9958.asm vdpgfx.asm vdppal.asm vdpfont.asm
 
 # V9958 text screen descriptor (-DCOLS=40 or 80)
 $(MODDIR)/ssv9.dw: v9win.asm | $(MODDIR)
