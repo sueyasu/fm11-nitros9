@@ -330,7 +330,10 @@ LinkOk              sty       <D.Clock2 save Clock2 entry point
 * Enable the 50Hz tick timer
                   IFNE    fm11
                     lda       #FM11_IRQ_PTM
+                    sta       >FM11_IRQ_SHADOW
                     sta       >FM11_IRQEN
+                    clr       >FM11_XIRQ_SHADOW
+                    clr       >FM11_XIRQEN
                     lda       #1
                     sta       >PTM_STATUS        select CR1 on FD38
                     lda       #$80

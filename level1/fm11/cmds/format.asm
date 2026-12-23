@@ -164,13 +164,13 @@ IsDragon            rmb       1                   Is this a dragon disk ?
 IsSpec20            rmb       1                   Is this a special fmt data for 20 sector per track floppy disks
 SaveRootLSN         rmb       3                   Saved copy of DD.DIR
 AddedSysSecs        rmb       2                   Additional system sectors (0 for CoCo, $10 for Dragon boot area)
+FormatDrive         rmb       1                   physical drive slot from SS.Opt
 LSN0                rmb       256                 LSN0 build buffer
 optbuf              rmb       256
 numbuf              rmb       32
 fdtbuf1             rmb       3
-fdtbuf2             rmb       9924
-FormatDrive         rmb       1                   physical drive slot from SS.Opt
-u297E               rmb       451
+fdtbuf2             rmb       10900-547           full DMA stream, including padding
+u297E               equ       *
 size                equ       .
 
 name                fcs       /Format/
@@ -1210,8 +1210,8 @@ FBC2D_SideLoop      lbsr      FM11Build2DTrack
 ********************************************************************
 * FM11Build2DTrack
 *
-* Construct a WD17xx Write Track stream accepted by the FM-11 MiniFDC
-* emulator parser.  CHRN is C=0, H=currside, R=1..16, N=1 (256 bytes).
+* Use the same real MFM index and sector marks as the RBF track builder.
+* CHRN is C=0, H=currside, R=1..16, N=1.
 ********************************************************************
 FM11Build2DTrack    leax      >LSN0,u
                     ldy       #6400
@@ -1219,38 +1219,19 @@ FM11Build2DTrack    leax      >LSN0,u
 FBC2D_Fill          sta       ,x+
                     leay      -1,y
                     bne       FBC2D_Fill
-
                     leax      >LSN0,u
+                    leay      >dbtdat,pcr
+                    lbsr      L0451
                     ldb       #1
-FBC2D_SectorLoop    lda       #5
-FBC2D_IDZero        clr       ,x+
-                    deca
-                    bne       FBC2D_IDZero
-                    lda       #$FE
-                    sta       ,x+
-                    clr       ,x+                C = 0
+FBC2D_SectorLoop    pshs      b,x
+                    leay      >dbsdat,pcr
+                    lbsr      L0451
+                    puls      b,y
                     lda       <currside
-                    sta       ,x+                H
-                    stb       ,x+                R
+                    sta       17,y
+                    stb       18,y
                     lda       #1
-                    sta       ,x+                N = 1 (256 bytes)
-                    lda       #$F7
-                    sta       ,x+
-
-                    lda       #5
-FBC2D_DataZero      clr       ,x+
-                    deca
-                    bne       FBC2D_DataZero
-                    lda       #$FB
-                    sta       ,x+
-                    ldy       #256
-                    lda       #$E5
-FBC2D_Data          sta       ,x+
-                    leay      -1,y
-                    bne       FBC2D_Data
-                    lda       #$F7
-                    sta       ,x+
-
+                    sta       19,y
                     incb
                     cmpb      #17
                     blo       FBC2D_SectorLoop
@@ -1261,9 +1242,9 @@ FBC2D_Data          sta       ,x+
 *
 * Format physical T0/H0 with the exact 26 x 128-byte FM stream used by
 * the FM-11 2HD IPL, then build T0/H1 with the ordinary 26 x 256-byte
-* MFM FORMAT template.  The low-level SS.WTrk routine always transfers
-* 10900 bytes for the 2HD FDC, so the embedded H0 stream is padded to
-* exactly that size.
+* MFM FORMAT template.  SS.WTrk supplies a 10900-byte DMA buffer,
+* but ends on FDC completion at INDEX (FM needs only about half).
+* Keep the embedded H0 stream padded for compatibility with older FDCs.
 ********************************************************************
 FM11Boot2HD         lda       <diskpath
                     ldb       #SS.Reset

@@ -109,7 +109,8 @@ HWGotCyl            lbsr      HWSeek
                     ldb       #1
                     bra       HWGotSide
 HWSide0             clrb
-HWGotSide           stb       >FM11_FDC_SIDE
+HWGotSide           orb       #FM11_FDC_MFM      RBF data is always MFM
+                    stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR
@@ -139,6 +140,9 @@ HWGotSide           stb       >FM11_FDC_SIDE
 HWReadError         lda       #$FF
                     sta       CurCylinder,u
                     clr       >FM11_DMA1_MODE
+                    lda       #$D0
+                    sta       >FM11_FDC_CMD
+                    lda       >FM11_FDC_CMD
                     orcc      #Carry
                     ldb       #E$Read
                     rts
@@ -215,7 +219,12 @@ HWSeekKnown         sta       >FM11_FDC_TRACK
                     sta       CurCylinder,u
 HWSeekDone          andcc     #^Carry
                     puls      a,x,pc
-HWSeekFail          orcc      #Carry
+HWSeekFail          lda       #$D0
+                    sta       >FM11_FDC_CMD
+                    lda       >FM11_FDC_CMD
+                    lda       #$FF
+                    sta       CurCylinder,u
+                    orcc      #Carry
                     puls      a,x,pc
 
 * Type I operations do not use DMA. Allow BUSY to assert, then wait

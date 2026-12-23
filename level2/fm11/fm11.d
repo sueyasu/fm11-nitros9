@@ -67,8 +67,9 @@ DAT.Addr            EQU       -(DAT.BlSz/256)
 DAT.Task            EQU       FM11_MMR_TASK
 DAT.Regs            EQU       FM11_MMR_BASE
 
-* NitrOS-9 software task allocation is independent of the initial
-* hardware task-0/task-1 bring-up policy.
+* NitrOS-9 software task allocation (32 tasks) is independent of the
+* hardware bank cache: bank 0 is the system map and banks 1-15 cache
+* user DAT images under tag control (see FM11_L2_BANKTAGS below).
 DAT.TkCt            EQU       32
 
 DAT.BlMx            EQU       $7F
@@ -110,6 +111,18 @@ FM11_L2_SWI          EQU       $FE20
 FM11_L2_NMI          EQU       $FE28
 FM11_L2_STATE        EQU       $FEC0
 FM11_L2_USERS        EQU       $FEC6
+* Hardware bank cache tags live in fixed SRAM between the trampoline
+* state block and its SWI stack.  Bank 0 is the resident system map;
+* banks 1-15 cache user DAT images.  Each tag byte holds the software
+* task number times two (the D.TskIPt offset); zero means invalid, so
+* the zero-filled trampoline payload initializes the cache empty and an
+* unprogrammed bank is never selected.  BANKVICTIM is the next bank
+* index (0-14, bank = index+1) to evict on a cache miss.
+* $FEC8/$FEC9 are FM11_EVENT_PENDING/ENABLED (below), so the tags
+* start at $FECA: tags $FECA-$FED8, victim $FED9, clear of SWISTACK.
+FM11_HW_BANKS        EQU       15
+FM11_L2_BANKTAGS     EQU       $FECA
+FM11_L2_BANKVICTIM   EQU       FM11_L2_BANKTAGS+FM11_HW_BANKS
 FM11_L2_SWISTACK     EQU       $FEE0
 FM11_L2_RETUSR       EQU       $FF00
 FM11_L2_JMPUSR       EQU       $FF20
@@ -149,6 +162,15 @@ FM11_IRQEN          EQU       $FD02
 FM11_IRQSTAT        EQU       $FD03
 FM11_IRQ_PTM        EQU       $10
 FM11_IRQSTAT_PTM    EQU       $01
+* Kernel DP bytes; the write-side masks cannot be read back from FD02/FD2C.
+FM11_IRQ_SHADOW     EQU       $001C
+FM11_XIRQ_SHADOW    EQU       $001D
+FM11_XIRQEN         EQU       $FD2C
+FM11_IRQ_MFDC       EQU       $20
+FM11_XIRQ_SFD       EQU       $08
+FM11_IRQSTAT_MFDC   EQU       $08
+FM11_IRQSTAT_EXT    EQU       $20
+FM11_FDC_INTRQ      EQU       $40
 PTM_CTRL1           EQU       $FD39
 PTM_STATUS          EQU       $FD39
 PTM_COUNT1          EQU       $FD3C
@@ -165,10 +187,11 @@ FM11_MFDC_SECTOR    EQU       $FD1A
 FM11_MFDC_DATA      EQU       $FD1B
 FM11_MFDC_SIDE      EQU       $FD1C
 FM11_MFDC_DRIVE     EQU       $FD1D
+FM11_MFDC_MOTOR     EQU       $80        motor enable
 FM11_MFDC_AUX       EQU       $FD1E
 FM11_MFDC_IRQSTAT   EQU       $FD1F
 FM11_MFDC_DRQ       EQU       $02
-FM11_MFDC_ERRMASK   EQU       $90
+FM11_MFDC_ERRMASK   EQU       $9C       Type II read: NR/RNF/CRC/LOST
 FM11_MFDC_READSEC   EQU       $80
 FM11_MFDC_WRITESEC  EQU       $A0
 FM11_MFDC_RESTORE   EQU       $00
@@ -188,11 +211,12 @@ FM11_FDC_TRACK      EQU       $FD31
 FM11_FDC_SECTOR     EQU       $FD32
 FM11_FDC_DATA       EQU       $FD33
 FM11_FDC_SIDE       EQU       $FD34
+FM11_FDC_MFM        EQU       $40        MFM=1, FM=0
 FM11_FDC_DRIVE      EQU       $FD35
 FM11_FDC_AUX        EQU       $FD36
 FM11_FDC_IRQSTAT    EQU       $FD37
 FM11_FDC_DRQ        EQU       $02
-FM11_FDC_ERRMASK    EQU       $90
+FM11_FDC_ERRMASK    EQU       $9C       Type II read: NR/RNF/CRC/LOST
 FM11_FDC_READSEC    EQU       $80
 FM11_FDC_WRITESEC   EQU       $A0
 FM11_FDC_RESTORE    EQU       $00
@@ -200,6 +224,8 @@ FM11_FDC_RESTORE_NOVERIFY EQU       $0B
 FM11_FDC_SEEK       EQU       $1B
 FM11_FDC_BUSY       EQU       $01
 FM11_FDC_TYPE1ERR   EQU       $90
+FM11_FDC_WRITEERR   EQU       $FC       Type II write
+FM11_FDC_TRACKERR   EQU       $E4       Type III WRITE TRACK
 FM11_FDC_WRITETRK   EQU       $F0
 
 FM11_DMA0_ADDR_H    EQU       $FD94

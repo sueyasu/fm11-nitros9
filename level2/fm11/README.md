@@ -86,12 +86,22 @@ it with `[memory] ram_kib = 384` in the FM-11 emulator configuration.
 Also check 128, 256, 512, 640, 768, 896 and 1024 KiB with `mfree`.
 The test script is a model, not a substitute for guest execution.
 
-## Initial bring-up model
+## Hardware bank cache
 
-The first bring-up uses hardware task 0 for the system map and hardware
-task 1 for the currently running user process.  NitrOS-9 may continue to
-manage its normal software task/DAT images.  Use of the FM-11's additional
-persistent hardware task maps is a later optimization.
+NitrOS-9 manages its normal 32 software tasks and DAT images.  The
+FM-11 MMR provides 16 persistent hardware banks: bank 0 holds the
+system map, and banks 1-15 cache user DAT images under tag control.
+Selecting a resident task is a single `$FD90` selector write; a cache
+miss loads the DAT image into the round-robin victim bank.  Tags live
+in fixed CPU-card SRAM and start invalid, so a bank is never selected
+before the task loader has programmed it.  `F$SetTsk`, `F$DelTsk` and
+`F$RelTsk` invalidate the matching tag whenever an image can become
+stale.  With more than 15 user tasks the cache simply evicts; the
+software task limit is unchanged.
+
+`scripts/fm11/test-l2-bank-cache.py` models the tag search, victim
+rotation and invalidation policy.  It is a model, not a substitute
+for guest execution.
 
 Build and image-generation scripts are kept under `scripts/fm11/`.
 

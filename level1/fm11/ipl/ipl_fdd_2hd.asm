@@ -45,8 +45,9 @@ main                orcc      #$50
                     clr       >FM11_DMA1_BANK
 
                     clr       >FM11_FDC_TRACK
-                    lda       #1
+                    lda       #$41               MFM + side 1
                     sta       >FM11_FDC_SIDE
+                    lda       #1
                     sta       >FM11_FDC_SECTOR
                     ldx       #BOOT_DEST
                     ldd       #BOOT_SECTORS*256

@@ -1220,7 +1220,7 @@ CpRegStk            ldy       #R$Size   ; get the size of the register stack
 *
 * Entry: U = The register stack pointer.
 SysCall             leau      ,s        ; get the pointer to the register stack
-                    lda       <D.SSTskN ; get the system task number (0 = system, 1 = GrfDrv)
+                    lda       <D.SSTskN ; system task number (FM-11: resident bank 0-15)
                     clr       <D.SSTskN ; force the system process
                     pshs      a         ; save the system task number
                     lda       ,u        ; restore the caller's CC register (R$CC = $00)
@@ -1405,18 +1405,25 @@ KrnSysProcDesc      ldx       <D.SysPrc ; load X from <D.SysPrc
 S.SysIRQ
                     lda       <D.SSTskN ; get the current task number
                     beq       FastIRQ   ; use the super-fast version for system state
+                  IFNE    fm11
+* FM-11: D.SSTskN holds the resident hardware bank (1-15) of the
+* interrupted user task, not a 0/1 flag.  Preserve it across the IRQ
+* service; PULS A and STA do not modify carry, so the D.SvcIRQ result
+* is still valid at the branch below.
+                    pshs      a         ; save the interrupted hardware bank
                     clr       <D.SSTskN ; clear out the memory copy (task 0)
                     jsr       [>D.SvcIRQ] ; call the routine (normally Clock calling D.Poll)
-                    inc       <D.SSTskN ; save the task number for system state
-                  IFNE    fm11
-* FM-11 loses the task-0 kernel map as soon as DAT.Task becomes 1.
-* Finish the return entirely in fixed CPU-card SRAM. Carry from D.SvcIRQ
-* is still valid here (INC/LDA do not modify C).
-                    lda       #1        ; hardware task 1 holds the user DAT image
+                    puls      a         ; recover the interrupted hardware bank
+                    sta       <D.SSTskN ; save the bank number for system state
+* FM-11 loses the task-0 kernel map as soon as DAT.Task becomes nonzero.
+* Finish the return entirely in fixed CPU-card SRAM.
                     bcc       FM11SysIRQReturn
                     jmp       >FM11_L2_RTIMASK ; return with IRQs masked
 FM11SysIRQReturn    jmp       >FM11_L2_RTIUSR ; normal user IRQ return
                   ELSE
+                    clr       <D.SSTskN ; clear out the memory copy (task 0)
+                    jsr       [>D.SvcIRQ] ; call the routine (normally Clock calling D.Poll)
+                    inc       <D.SSTskN ; save the task number for system state
                   IFNE    picothing ; begin conditional assembly for picothing
 * Pico-Thing: D.TINIT holds raw task#, just write it to DAT.Task
                     lda       <D.TINIT  get the user's task number
@@ -1451,9 +1458,9 @@ KrnSysProcDesc      ldx       <D.SysPrc ; get the system process descriptor poin
                     beq       Fst2      ; if task 0, we're done
                   IFNE    fm11
 * U points at the register frame to resume. Set S before leaving task 0;
-* the fixed SRAM stub switches to hardware task 1 and performs the RTI.
+* A already holds the resident hardware bank (D.SSTskN semantics), and
+* the fixed SRAM stub selects it and performs the RTI.
                     leas      ,u
-                    lda       #1
                     jmp       >FM11_L2_RTIUSR
                   ELSE
                   IFNE    picothing ; begin conditional assembly for picothing
@@ -1477,10 +1484,10 @@ Fst2                leas      ,u        ; put stack ptr into U
 *        U = The stack pointer.
 KrnJoin2            equ       *         ; define assembler symbol KrnJoin2
                   IFNE    fm11
-* Hardware task 1 contains the software task selected by KrnWeGngBack.
+* KrnWeGngBack left the resident hardware bank in D.TINIT.
 * FM-11 diagnostic #3: Shell PID $02 has reached KrnJoin2.
 FM11NProcDiag3Done
-                    lda       #1
+                    lda       <D.TINIT
                     jmp       >FM11_L2_RETUSR
                   ELSE
                   IFNE    picothing ; begin conditional assembly for picothing
@@ -1523,7 +1530,8 @@ MyRTI               rti                 ; return from IRQ
 * This comes from user requested SWI vectors.
 KrnJoin3            equ       *         ; define assembler symbol KrnJoin3
                   IFNE    fm11
-                    ldb       #1
+* The trampoline recorded the interrupted hardware bank in D.TINIT.
+                    ldb       <D.TINIT
                     jmp       >FM11_L2_JMPUSR
                   ELSE
                   IFNE    picothing ; begin conditional assembly for picothing
@@ -1551,8 +1559,10 @@ S.Flip1             ldb       #2        ; get the tsk image entry number x2 for 
                   IFNE    fm11
 * Update the system-task shadow before leaving task 0. Once DAT.Task is
 * changed, only the fixed SRAM trampoline is safe to execute.
-                    inc       <D.SSTskN
-                    lda       #1
+* KrnWeGngBack left the GrfDrv resident bank in D.TINIT; D.SSTskN must
+* hold that bank number so a later system call returns to the same bank.
+                    lda       <D.TINIT
+                    sta       <D.SSTskN
                     jmp       >FM11_L2_RTIUSR
                   ELSE
                   IFNE    picothing ; begin conditional assembly for picothing
@@ -1577,20 +1587,70 @@ S.Flip1             ldb       #2        ; get the tsk image entry number x2 for 
 * Set up the MMU in task 1, B=Task # to swap to, shifted left 1 bit.
 KrnWeGngBack        equ       *
                   IFNE    fm11
-* Hardware task 1 caches the DAT image of the last software task selected.
-* F$SetTsk/F$DelTsk/F$RelTsk invalidate D.Task1N whenever that image can
-* become stale, so a matching tag means the hardware MMR bank is reusable.
-                    cmpb      <D.Task1N
-                    beq       FM11Task1Ready
-                    stb       <D.Task1N
+* FM-11 hardware banks 1-15 cache user DAT images under tag control.
+* A tag byte holds the software task number times two; zero is invalid
+* (software task 0 is the resident system bank and is never cached).
+* F$SetTsk/F$DelTsk/F$RelTsk invalidate the matching tag whenever an
+* image can become stale, so a tag hit means the bank's MMR contents
+* are exactly that task's DAT image and switching is a selector write
+* by the caller.  A miss loads the image into the round-robin victim
+* bank.  Exit: D.TINIT and D.Task1N updated, A = resident bank;
+* X, Y, U and E preserved for the scheduler callers.
+                    pshs      x,y,u
+                    stb       <D.Task1N ; last selected software task (debug)
+                    ldx       #FM11_L2_BANKTAGS
+                    ldy       #FM11_HW_BANKS
+FM11BankSearch      cmpb      ,x+
+                    beq       FM11BankHit
+                    leay      -1,y
+                    bne       FM11BankSearch
+* Miss: claim the victim bank, publish its tag, then load the image.
+* Interrupts are masked by the scheduler paths that reach here, and
+* the loader itself masks them, so no observer can select the bank
+* between the tag store and the MMR programming.
+                    lda       >FM11_L2_BANKVICTIM
+                    ldx       #FM11_L2_BANKTAGS
+                    leax      a,x
+                    stb       ,x         ; tag the victim bank
+                    inca
+                    cmpa      #FM11_HW_BANKS
+                    blo       FM11VictimNext
+                    clra
+FM11VictimNext      sta       >FM11_L2_BANKVICTIM
+                    tsta                ; A = next victim; bank = A, or 15 on wrap
+                    bne       FM11BankLoad
+                    lda       #FM11_HW_BANKS
+FM11BankLoad        pshs      a         ; resident bank
                     ldu       <D.TskIPt
-                    ldu       b,u
-                    ldb       #1
+                    ldu       b,u        ; DAT image for software task B/2
+                    puls      b         ; destination hardware bank
                     FM11_LOAD_TASK
-FM11Task1Ready
-                    lda       #1
-                    sta       <D.TINIT
-                    rts
+                    tfr       b,a
+                    bra       FM11BankReady
+FM11BankHit         tfr       x,d       ; X is one past the matching tag
+                    subd      #FM11_L2_BANKTAGS
+                    tfr       b,a        ; A = bank number 1-15
+FM11BankReady       sta       <D.TINIT   ; shadow of the resident bank
+                    puls      x,y,u,pc
+
+* Invalidate the bank-cache tag for one software task.
+* Entry: B = software task number times two (zero is a no-op: the
+* system image lives in bank 0, which is never tag-cached).
+* All registers and CC preserved.
+FM11InvalBank       pshs      cc,d,x,y
+                    tstb
+                    beq       FM11InvalDone
+                    cmpb      <D.Task1N
+                    bne       FM11InvalSearch
+                    clr       <D.Task1N
+FM11InvalSearch     ldx       #FM11_L2_BANKTAGS
+                    ldy       #FM11_HW_BANKS
+FM11InvalLoop       cmpb      ,x+
+                    bne       FM11InvalNext
+                    clr       -1,x
+FM11InvalNext       leay      -1,y
+                    bne       FM11InvalLoop
+FM11InvalDone       puls      cc,d,x,y,pc
                   ELSE
                   IFEQ    picothing ; assemble when not picothing
                     cmpb      <D.Task1N ; are we going back to the same task?

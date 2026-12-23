@@ -27,6 +27,7 @@ FM11_DMA_DONE       equ       $80
 Carry               equ       $01
 
 MDCResultReady      equ       $40
+MDCCommandReady     equ       $80
 MDCError            equ       $80
 MDCBinaryMask       equ       $70
 MDCDMA2Select       equ       $20
@@ -43,6 +44,8 @@ start               orcc      #$50
                     lsra
                     ora       #MDCDMA2Select
                     sta       >FM11_MDC_SELECT
+                    lbsr      waitready
+                    lbcs      fail
                     lda       #FM11_MDC_SETCMASK
                     sta       >FM11_MDC_CMD
                     lda       unitbit
@@ -54,7 +57,9 @@ start               orcc      #$50
                     lda       #2
                     sta       sector
                     ldx       #$EB00
-nextsec             clr       >FM11_DMA2_ADDR_H
+nextsec             lbsr      waitready
+                    lbcs      fail
+                    clr       >FM11_DMA2_ADDR_H
                     stx       >FM11_DMA2_ADDR_M
                     lda       #1
                     sta       >FM11_DMA2_COUNT_H
@@ -113,4 +118,29 @@ wrdrain             lda       >FM11_MDC_DATA
                     rts
 wrbad               orcc      #Carry
                     rts
+
+* waitready - drain any stale MDC result, then wait (bounded) for the
+* command-ready status bit before issuing a new command.
+waitready           ldb       #64
+                    stb       readycnt
+wrdyouter           ldy       #$FFFF
+wrdywait            lda       >FM11_MDC_STATUS
+                    bita      #MDCResultReady
+                    bne       wrdydrain
+                    bita      #MDCCommandReady
+                    bne       wrdyok
+                    leay      -1,y
+                    bne       wrdywait
+                    dec       readycnt
+                    bne       wrdyouter
+                    orcc      #Carry
+                    rts
+wrdydrain           ldb       #10
+wrdydrloop          lda       >FM11_MDC_DATA
+                    decb
+                    bne       wrdydrloop
+                    bra       wrdywait
+wrdyok              andcc     #^Carry
+                    rts
+readycnt            fcb       0
                     end

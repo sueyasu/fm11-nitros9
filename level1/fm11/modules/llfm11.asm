@@ -46,6 +46,12 @@ V.LocalCnt          rmb       1
 V.LocalBuf          rmb       2
 V.RunCount          rmb       1
 V.CylPos            rmb       8                   physical cylinders; $FF unknown
+V.IRQRegistered     rmb       1
+V.IRQFallback       rmb       1
+V.IRQActive         rmb       1       ; low byte of active FDC base, zero if idle
+V.IRQWait           rmb       1       ; process ID (zero = no waiter)
+V.IRQDone           rmb       1
+V.IRQStatus         rmb       1
 
 name                fcs       /llfm11/
                     fcb       edition
@@ -64,13 +70,16 @@ ll_init             ldd       #$FFFF
                     std       V.CylPos+2,u
                     std       V.CylPos+4,u
                     std       V.CylPos+6,u
+                    clr       V.IRQRegistered,u
+                    clr       V.IRQFallback,u
+                    clr       V.IRQActive,u
+                    clr       V.IRQWait,u
+                    clr       V.IRQDone,u
                     clrb
                     andcc     #^Carry
                     rts
 
-ll_term             clrb
-                    andcc     #^Carry
-                    rts
+ll_term             lbra      FdcIRQTerm
 
 ********************************************************************
 * SetupCHS
@@ -98,7 +107,7 @@ S2_Cyl              cmpx      #D2SectorsPerCyl
                     inca
                     bra       S2_Cyl
 S2_GotCyl           lbsr      SeekCylinder
-                    lbcs      SeekReadError
+                    lbcs      SeekError
                     cmpx      #D2SectorsPerSide
                     blo       S2_Side0
                     leax      -D2SectorsPerSide,x
@@ -110,6 +119,7 @@ S2_GotSide          stb       >FM11_MFDC_SIDE
                     incb
                     stb       >FM11_MFDC_SECTOR
                     lbsr      FloppyUnitA
+                    ora       #FM11_MFDC_MOTOR
                     sta       >FM11_MFDC_DRIVE
                     clrb
                     andcc     #^Carry
@@ -128,14 +138,19 @@ SH_Cyl              cmpx      #HD2SectorsPerCyl
                     inca
                     bra       SH_Cyl
 SH_GotCyl           lbsr      SeekCylinder
-                    lbcs      SeekReadError
+                    lbcs      SeekError
                     cmpx      #HD2SectorsPerSide
                     blo       SH_Side0
                     leax      -HD2SectorsPerSide,x
                     ldb       #1
                     bra       SH_GotSide
 SH_Side0            clrb
-SH_GotSide          stb       >FM11_FDC_SIDE
+SH_GotSide          tsta
+                    bne       SHMFM
+                    tstb
+                    beq       SHSetDensity
+SHMFM               orb       #FM11_FDC_MFM
+SHSetDensity        stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR
@@ -232,8 +247,10 @@ Read2D              ldx       V.LocalBuf,u
                     lda       #FM11_MFDC_READSEC
                     ldb       V.RunCount,u
                     lbsr      MultiCommand
-                    sta       >FM11_MFDC_CMD
-
+                    ldx       #FM11_MFDC_CMD
+                    ldb       #E$Read
+                    lbsr      FdcStartWait
+                    lbcs      SectorError
                     lbsr      WaitDMA0
                     lbcs      ReadError
                     lbsr      WaitMiniFDC
@@ -256,8 +273,10 @@ Read2HD             ldx       V.LocalBuf,u
                     lda       #FM11_FDC_READSEC
                     ldb       V.RunCount,u
                     lbsr      MultiCommand
-                    sta       >FM11_FDC_CMD
-
+                    ldx       #FM11_FDC_CMD
+                    ldb       #E$Read
+                    lbsr      FdcStartWait
+                    lbcs      SectorError
                     lbsr      WaitDMA1
                     lbcs      ReadError
                     lbsr      WaitStdFDC
@@ -268,15 +287,15 @@ Read2HD             ldx       V.LocalBuf,u
                     andcc     #^Carry
                     rts
 
-ReadError           lbsr      AbortTransfer
-                    orcc      #Carry
-                    ldb       #E$Read
-                    rts
+ReadError           ldb       #E$Read
+                    lbra      SectorError
 
 ********************************************************************
 * Write one physical 256-byte sector through the selected controller.
 ********************************************************************
-WriteSector         lbsr      FloppyUnitA
+WriteSector         lbsr      CheckWriteProtect
+                    lbcs      SectorErrAbort
+                    lbsr      FloppyUnitA
                     cmpa      #4
                     bhs       Write2HD
 
@@ -292,13 +311,15 @@ Write2D             ldx       V.LocalBuf,u
                     lda       #FM11_MFDC_WRITESEC
                     ldb       V.RunCount,u
                     lbsr      MultiCommand
-                    sta       >FM11_MFDC_CMD
-
+                    ldx       #FM11_MFDC_CMD
+                    ldb       #E$Write
+                    lbsr      FdcStartWait
+                    lbcs      SectorError
                     lbsr      WaitDMA0
                     lbcs      WriteError
                     lbsr      WaitMiniFDC
                     lbcs      WriteError
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne      WriteError
                     clrb
                     andcc     #^Carry
@@ -316,13 +337,15 @@ Write2HD            ldx       V.LocalBuf,u
                     lda       #FM11_FDC_WRITESEC
                     ldb       V.RunCount,u
                     lbsr      MultiCommand
-                    sta       >FM11_FDC_CMD
-
+                    ldx       #FM11_FDC_CMD
+                    ldb       #E$Write
+                    lbsr      FdcStartWait
+                    lbcs      SectorError
                     lbsr      WaitDMA1
                     lbcs      WriteError
                     lbsr      WaitStdFDC
                     lbcs      WriteError
-                    bita      #FM11_FDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     lbne      WriteError
                     clrb
                     andcc     #^Carry
@@ -347,7 +370,7 @@ Write2D256Diag      ldx       V.LocalBuf,u
                     lbcs      W2D_DMANotDone
                     lbsr      WaitMiniFDC
                     lbcs      W2D_FDCErr
-                    bita      #FM11_MFDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     bne       W2D_FDCErr
                     clrb
                     andcc     #^Carry
@@ -379,7 +402,7 @@ Write2HD128         ldx       V.LocalBuf,u
                     lbcs      W128_DMANotDone
                     lbsr      WaitStdFDC
                     lbcs      W128_FDCErr
-                    bita      #FM11_FDC_ERRMASK
+                    bita      #FM11_FDC_WRITEERR
                     bne       W128_FDCErr
                     clrb
                     andcc     #^Carry
@@ -398,10 +421,8 @@ W128_FDCErr         pshs      a
                     orcc      #Carry
                     rts
 
-WriteError          lbsr      AbortTransfer
-                    orcc      #Carry
-                    ldb       #E$Write
-                    rts
+WriteError          ldb       #E$Write
+                    lbra      SectorError
 
 ********************************************************************
 * ll_read / ll_write
@@ -415,12 +436,9 @@ ll_read             lda       V.PhysSect,u
                     ldx       V.CchPSpot,u
                     stx       V.LocalBuf,u
 
-LL_RDLOOP           lbsr      SetupCHS
-                    bcs       LL_RDEXIT
-                    lbsr      ChunkCount
-                    sta       V.RunCount,u
-                    lbsr      ReadSector
-                    bcs       LL_RDEXIT
+LL_RDLOOP           leax      ReadSector,pcr
+                    lbsr      RetryChunk
+                    lbcs      LL_RDEXIT
                     lbsr      AdvanceChunk
                     tst       V.LocalCnt,u
                     bne       LL_RDLOOP
@@ -437,18 +455,123 @@ ll_write            lda       V.PhysSect,u
                     ldx       V.CchPSpot,u
                     stx       V.LocalBuf,u
 
-LL_WRLOOP           lbsr      SetupCHS
-                    bcs       LL_WREXIT
-                    lbsr      ChunkCount
-                    sta       V.RunCount,u
-                    lbsr      WriteSector
-                    bcs       LL_WREXIT
+LL_WRLOOP           leax      WriteSector,pcr
+                    lbsr      RetryChunk
+                    lbcs      LL_WREXIT
                     lbsr      AdvanceChunk
                     tst       V.LocalCnt,u
                     bne       LL_WRLOOP
                     clrb
                     andcc     #^Carry
 LL_WREXIT           rts
+
+********************************************************************
+* CheckWriteProtect - refresh Type I status with FORCE INTERRUPT and
+* reject write-protected / not-ready media before any write transfer
+* starts, so FORMAT and cache flushes fail immediately with the
+* correct error instead of a generic write error mid-transfer.
+* Exit: C clear if writable; C set, B=E$WP/E$NotRdy/E$Unit.
+********************************************************************
+CheckWriteProtect   lbsr      FloppyUnitA
+                    cmpa      #4
+                    bhs       CWP_Std
+                    lda       #$D0
+                    sta       >FM11_MFDC_CMD
+                    ldb       #16
+CWP_MiniDelay       decb
+                    bne       CWP_MiniDelay
+                    lda       >FM11_MFDC_STATUS
+                    bra       CWP_Test
+CWP_Std             cmpa      #8
+                    bhs       CWP_BadUnit
+                    lda       #$D0
+                    sta       >FM11_FDC_CMD
+                    ldb       #16
+CWP_StdDelay        decb
+                    bne       CWP_StdDelay
+                    lda       >FM11_FDC_CMD
+CWP_Test            bita      #$80
+                    bne       CWP_NotRdy
+                    bita      #$40
+                    bne       CWP_WP
+                    clrb
+                    andcc     #^Carry
+                    rts
+CWP_NotRdy          ldb       #E$NotRdy
+                    orcc      #Carry
+                    rts
+CWP_WP              ldb       #E$WP
+                    orcc      #Carry
+                    rts
+CWP_BadUnit         ldb       #E$Unit
+                    orcc      #Carry
+                    rts
+
+* Classify only useful hardware errors; generic read/write errors remain
+* sufficient for timeout, lost data and incomplete DMA.
+SectorError         cmpb      #E$PrcAbt
+                    beq       SectorErrAbort
+                    pshs      b
+                    lbsr      FloppyUnitA
+                    cmpa      #4
+                    bhs       SectorErrHD
+                    lda       >FM11_MFDC_STATUS
+                    bra       SectorErrStatus
+SectorErrHD         lda       >FM11_FDC_CMD
+SectorErrStatus     puls      b
+                    cmpb      #E$Write
+                    bne       SectorErrReady
+                    bita      #$40
+                    beq       SectorErrReady
+                    ldb       #E$WP
+                    bra       SectorErrAbort
+SectorErrReady      bita      #$80
+                    beq       SectorErrCRC
+                    ldb       #E$NotRdy
+                    bra       SectorErrAbort
+SectorErrCRC        bita      #$08
+                    beq       SectorErrAbort
+                    ldb       #E$CRC
+SectorErrAbort      pshs      b
+                    lbsr      AbortTransfer
+                    puls      b
+                    orcc      #Carry
+                    rts
+
+
+* Three attempts per sector/run. Rebuild CHS and DMA from unchanged
+* request fields; only the caller advances the successful request.
+RetryChunk          pshs      x
+                    lda       #3
+                    pshs      a
+RetryChunkLoop      lbsr      SetupCHS
+                    bcs       RetrySetupError
+                    lbsr      ChunkCount
+                    sta       V.RunCount,u
+                    jsr       [1,s]
+                    bcc       RetryChunkDone
+                    cmpb      #E$WP
+                    beq       RetryChunkFail
+                    cmpb      #E$PrcAbt
+                    beq       RetryChunkFail
+                    bra       RetryAgain
+RetrySetupError     cmpb      #E$Unit
+                    beq       RetryChunkFail
+                    cmpb      #E$Sect
+                    beq       RetryChunkFail
+                    pshs      b
+                    lbsr      AbortTransfer
+                    puls      b
+RetryAgain          dec       ,s
+                    bne       RetryChunkLoop
+RetryChunkFail      orcc      #Carry
+RetryChunkDone      leas      3,s
+                    rts
+
+
+* Shared Level 1/2 interrupt-driven sector wait.
+                    use       fm11fdcirq.asm
+
 
 ********************************************************************
 * GetStat / SetStat
@@ -528,7 +651,8 @@ ll_ipl              ldx       PD.RGS,y
                     cmpa      #4
                     bhs       LIPL_2HD
 
-LIPL_2D             sta       >FM11_MFDC_DRIVE
+LIPL_2D             ora       #FM11_MFDC_MOTOR
+                    sta       >FM11_MFDC_DRIVE
                     clra
                     lbsr      SeekCylinder
                     lbcs      SeekWriteError
@@ -575,7 +699,8 @@ ll_boottrack        ldx       PD.RGS,y
                     cmpa      #4
                     bhs       LBT_2HD
 
-LBT_2D              sta       >FM11_MFDC_DRIVE
+LBT_2D              ora       #FM11_MFDC_MOTOR
+                    sta       >FM11_MFDC_DRIVE
                     clra
                     lbsr      SeekCylinder
                     lbcs      SeekWriteError
@@ -605,7 +730,7 @@ LBT_2HD             cmpa      #8
                     clra
                     lbsr      SeekCylinder
                     lbcs      SeekWriteError
-                    lda       #1
+                    lda       #FM11_FDC_MFM+1
                     sta       >FM11_FDC_SIDE
                     lda       #1
                     sta       >FM11_FDC_SECTOR
@@ -639,7 +764,10 @@ LWT_2D              ldx       PD.RGS,y
                     anda      #$01
                     sta       >FM11_MFDC_SIDE
                     lbsr      FloppyUnitA
+                    ora       #FM11_MFDC_MOTOR
                     sta       >FM11_MFDC_DRIVE
+                    lbsr      CheckWriteProtect
+                    lbcs      LWT_ErrorKeep
                     ldx       R$X,x
                     clr       >FM11_DMA0_ADDR_H
                     stx       >FM11_DMA0_ADDR_M
@@ -650,12 +778,19 @@ LWT_2D              ldx       PD.RGS,y
                     sta       >FM11_DMA0_MODE
                     lda       #FM11_MFDC_WRITETRK
                     sta       >FM11_MFDC_CMD
-                    lbsr      WaitDMA0
-                    lbcs      LWT_Error
+                    ldb       #16
+LWTMiniDelay        decb
+                    bne       LWTMiniDelay
                     lbsr      WaitMiniFDC
                     lbcs      LWT_Error
-                    bita      #FM11_MFDC_ERRMASK
-                    lbne       LWT_Error
+                    bita      #FM11_FDC_TRACKERR+FM11_FDC_DRQ
+                    lbne      LWT_Error
+                    lda       >FM11_DMA0_MODE
+                    clr       >FM11_DMA0_MODE
+                    ldd       >FM11_DMA0_COUNT_H
+* 128-byte index field + 338 bytes/sector, excluding the final gap.
+                    cmpd      #6400-(128+16*338-22)
+                    lbhi      LWT_Error
                     lbra      ss_ok
 
 LWT_2HD             cmpa      #8
@@ -664,12 +799,19 @@ LWT_2HD             cmpa      #8
                     lda       R$U+1,x
                     lbsr      SeekCylinder
                     lbcs      LWT_Error
-                    lda       R$Y+1,x
-                    anda      #$01
-                    sta       >FM11_FDC_SIDE
+                    ldb       R$Y+1,x
+                    andb      #$01
+                    tst       R$U+1,x
+                    bne       LWTMFM
+                    tstb
+                    beq       LWTSetDensity
+LWTMFM              orb       #FM11_FDC_MFM
+LWTSetDensity       stb       >FM11_FDC_SIDE
                     lbsr      FloppyUnitA
                     suba      #4
                     sta       >FM11_FDC_DRIVE
+                    lbsr      CheckWriteProtect
+                    lbcs      LWT_ErrorKeep
                     ldx       R$X,x
                     clr       >FM11_DMA1_ADDR_H
                     stx       >FM11_DMA1_ADDR_M
@@ -681,15 +823,37 @@ LWT_2HD             cmpa      #8
                     sta       >FM11_DMA1_MODE
                     lda       #FM11_FDC_WRITETRK
                     sta       >FM11_FDC_CMD
-                    lbsr      WaitDMA1
-                    lbcs      LWT_Error
+* WRITE TRACK ends at INDEX, not DMA terminal count.  Supply the full
+* 10900-byte padded buffer for compatibility; native FM uses fewer bytes.
+                    ldb       #16
+LWTCommandDelay     decb
+                    bne       LWTCommandDelay
                     lbsr      WaitStdFDC
                     lbcs      LWT_Error
-                    bita      #FM11_FDC_ERRMASK
-                    bne       LWT_Error
+                    bita      #FM11_FDC_TRACKERR+FM11_FDC_DRQ
+                    lbne      LWT_Error
+                    lda       >FM11_DMA1_MODE    acknowledge DEND if set
+                    clr       >FM11_DMA1_MODE    stop residual DMA at INDEX
+* Require at least the FM boot stream through its last CRC token,
+* or the MFM stream through its last CRC token. Do not require the gap
+* padding to be consumed; its length differs with rotational timing.
+                    lda       >FM11_FDC_SIDE
+                    bita      #FM11_FDC_MFM
+                    bne       LWTCheckMFM
+                    ldd       >FM11_DMA1_COUNT_H
+                    cmpd      #10900-4418
+                    bra       LWTCheckCount
+LWTCheckMFM         ldd       >FM11_DMA1_COUNT_H
+                    cmpd      #10900-(128+26*338-22)
+LWTCheckCount       lbhi      LWT_Error
                     lbra      ss_ok
 
-LWT_Error           lbsr      InvalidateCylinder
+LWT_ErrorKeep       pshs      b
+                    lbsr      AbortTransfer
+                    puls      b
+                    orcc      #Carry
+                    rts
+LWT_Error           lbsr      AbortTransfer
                     orcc      #Carry
                     ldb       #E$Write
                     rts
@@ -713,6 +877,7 @@ SeekCylinder        pshs      a,x,y
                     bhs       SeekStd
                     ldy       #FM11_MFDC_CMD
                     clr       >FM11_DMA0_MODE
+                    orb       #FM11_MFDC_MOTOR
                     bra       SeekSelect
 SeekStd             ldy       #FM11_FDC_CMD
                     clr       >FM11_DMA1_MODE
@@ -740,9 +905,12 @@ SeekKnown           sta       1,y
 SeekDone            clrb
                     andcc     #^Carry
                     puls      a,x,y,pc
-SeekFail            lda       #$FF
+SeekFail            lda       #$D0
+                    sta       ,y
+                    lda       ,y
+                    lda       #$FF
                     sta       ,x
-                    ldb       #E$Write
+                    ldb       #E$Seek
                     orcc      #Carry
                     puls      a,x,y
                     rts
@@ -750,8 +918,7 @@ SeekBadUnit         ldb       #E$Unit
                     orcc      #Carry
                     puls      a,x,y,pc
 
-SeekReadError       ldb       #E$Read
-                    orcc      #Carry
+SeekError           orcc      #Carry
                     rts
 SeekWriteError      orcc      #Carry
                     rts
@@ -815,13 +982,13 @@ AbortHD             clr       >FM11_DMA1_MODE
                     sta       >FM11_FDC_CMD
                     rts
 
-WaitDMA0            pshs      x
+* Push in one register mask, so the common PULS restores X and Y in order.
+WaitDMA0            pshs      b,x,y
                     ldx       #FM11_DMA0_MODE
                     bra       WaitDMA
-WaitDMA1            pshs      x
+WaitDMA1            pshs      b,x,y
                     ldx       #FM11_DMA1_MODE
-WaitDMA             pshs      y,b
-                    ldb       #8
+WaitDMA             ldb       #8
 WaitDMAOuter        ldy       #0
 WaitDMALoop         lda       ,x
                     bita      #FM11_DMA_DONE

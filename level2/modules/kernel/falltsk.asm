@@ -40,7 +40,9 @@ FAlltskGrabTaskNum  ldb       P$Task,x  ; grab the current task number
 * as task 0 while stale state for its old task number is still reachable.
                     pshs      cc
                     orcc      #IntMasks
-                    clr       <D.Task1N ; invalidate task-1 cache first
+                    lslb                ; bank-cache tag is task number times two
+                    lbsr      FM11InvalBank ; invalidate resident bank first
+                    lsrb
                     ldx       <D.Tasks
                     clr       b,x       ; make task number unavailable to old owner
                     ldx       R$X,u     ; recover process descriptor pointer
@@ -80,8 +82,18 @@ FAlltskJoin         equ       *         ; define assembler symbol FAlltskJoin
                     andb      #^ImgChg  ; mask B with #^ImgChg
                     stb       P$State,x ; store B at P$State,x
                   ENDC
+                  IFNE    fm11
+* The DAT image changed: drop its resident bank tag so the scheduler
+* reloads it on next selection instead of reusing stale MMR contents.
+                    pshs      b
+                    ldb       P$Task,x
+                    lslb
+                    lbsr      FM11InvalBank
+                    puls      b
+                  ELSE
                   IFEQ    picothing ; assemble when not picothing
                     clr       <D.Task1N ; task 1 DAT image has changed
+                  ENDC
                   ENDC
                     andcc     #^Carry   ; clear carry
                     pshs      cc,d,x,u  ; preserve everything
@@ -173,7 +185,9 @@ FAlltskTarget3      pshs      b,x       ; preserve it & X
 * Invalidate the task-1 cache before publishing the software task as free.
                     pshs      cc
                     orcc      #IntMasks
-                    clr       <D.Task1N ; never retain a cache hit across teardown
+                    lslb                ; bank-cache tag is task number times two
+                    lbsr      FM11InvalBank ; never retain a cache hit across teardown
+                    lsrb
                     ldx       <D.Tasks
                     clr       b,x       ; publish task number as free
                     puls      cc

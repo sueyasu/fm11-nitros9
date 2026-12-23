@@ -18,7 +18,7 @@ Level 1 / Level 2 の共通デバイスとHDD対応数は次の通りです。
 
 - Motorola 6809 / Hitachi HD63C09
 - FM-11ローカルコンソール
-- USART0シリアル端末
+- USART0シリアル端末（9600 bps 8N1固定、ポーリング方式。ボーレート変更には未対応）
 - 5.25インチ 2D FDD（4台）
 - 5.25インチ 2HD FDD（4台）
 - 富士通製FM-11用HDD（Level 1: 1台、Level 2: 4台）

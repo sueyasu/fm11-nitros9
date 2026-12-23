@@ -63,6 +63,7 @@ HWInit              lda       >FM11_DMA0_MODE
                     coma
                     anda      #3
                     sta       BootUnit,u
+                    ora       #FM11_MFDC_MOTOR
                     sta       >FM11_MFDC_DRIVE
                     lda       #$FF
                     sta       CurCylinder,u
@@ -138,6 +139,9 @@ HWGotSide           stb       >FM11_MFDC_SIDE
 HWReadError         lda       #$FF
                     sta       CurCylinder,u
                     clr       >FM11_DMA0_MODE
+                    lda       #$D0
+                    sta       >FM11_MFDC_CMD
+                    lda       >FM11_MFDC_CMD
                     orcc      #Carry
                     ldb       #E$Read
                     rts
@@ -192,6 +196,7 @@ HWSectorError       orcc      #Carry
 HWSeek              pshs      a,x
                     clr       >FM11_DMA0_MODE
                     lda       BootUnit,u
+                    ora       #FM11_MFDC_MOTOR
                     sta       >FM11_MFDC_DRIVE
                     bsr       HWWaitFDC
                     bcs       HWSeekFail
@@ -214,7 +219,12 @@ HWSeekKnown         sta       >FM11_MFDC_TRACK
                     sta       CurCylinder,u
 HWSeekDone          andcc     #^Carry
                     puls      a,x,pc
-HWSeekFail          orcc      #Carry
+HWSeekFail          lda       #$D0
+                    sta       >FM11_MFDC_CMD
+                    lda       >FM11_MFDC_CMD
+                    lda       #$FF
+                    sta       CurCylinder,u
+                    orcc      #Carry
                     puls      a,x,pc
 
 * Type I operations do not use DMA. Allow BUSY to assert, then wait

@@ -21,6 +21,15 @@ FM11_IRQEN          EQU       $FD02
 FM11_IRQSTAT        EQU       $FD03
 FM11_IRQ_PTM        EQU       $10
 FM11_IRQSTAT_PTM    EQU       $01
+* Kernel DP bytes; the write-side masks cannot be read back from FD02/FD2C.
+FM11_IRQ_SHADOW     EQU       $001C
+FM11_XIRQ_SHADOW    EQU       $001D
+FM11_XIRQEN         EQU       $FD2C
+FM11_IRQ_MFDC       EQU       $20
+FM11_XIRQ_SFD       EQU       $08
+FM11_IRQSTAT_MFDC   EQU       $08
+FM11_IRQSTAT_EXT    EQU       $20
+FM11_FDC_INTRQ      EQU       $40
 PTM_CTRL1           EQU       $FD39
 PTM_STATUS          EQU       $FD39
 PTM_COUNT1          EQU       $FD3C
@@ -43,11 +52,12 @@ FM11_FDC_TRACK      EQU       $FD31
 FM11_FDC_SECTOR     EQU       $FD32
 FM11_FDC_DATA       EQU       $FD33
 FM11_FDC_SIDE       EQU       $FD34
+FM11_FDC_MFM        EQU       $40        MFM=1, FM=0
 FM11_FDC_DRIVE      EQU       $FD35
 FM11_FDC_AUX        EQU       $FD36
 FM11_FDC_IRQSTAT    EQU       $FD37
 FM11_FDC_DRQ        EQU       $02
-FM11_FDC_ERRMASK    EQU       $90
+FM11_FDC_ERRMASK    EQU       $9C       Type II read: NR/RNF/CRC/LOST
 FM11_FDC_READSEC    EQU       $80
 FM11_FDC_WRITESEC   EQU       $A0
 FM11_FDC_RESTORE    EQU       $00
@@ -55,6 +65,8 @@ FM11_FDC_RESTORE_NOVERIFY EQU       $0B
 FM11_FDC_SEEK       EQU       $1B
 FM11_FDC_BUSY       EQU       $01
 FM11_FDC_TYPE1ERR   EQU       $90
+FM11_FDC_WRITEERR   EQU       $FC       Type II write
+FM11_FDC_TRACKERR   EQU       $E4       Type III WRITE TRACK
 FM11_FDC_WRITETRK   EQU       $F0
 * FM-11 2D MiniFDC registers (2D0-2D3).
 FM11_MFDC_CMD       EQU       $FD18
@@ -64,10 +76,11 @@ FM11_MFDC_SECTOR    EQU       $FD1A
 FM11_MFDC_DATA      EQU       $FD1B
 FM11_MFDC_SIDE      EQU       $FD1C
 FM11_MFDC_DRIVE     EQU       $FD1D
+FM11_MFDC_MOTOR     EQU       $80        motor enable
 FM11_MFDC_AUX       EQU       $FD1E
 FM11_MFDC_IRQSTAT   EQU       $FD1F
 FM11_MFDC_DRQ       EQU       $02
-FM11_MFDC_ERRMASK   EQU       $90
+FM11_MFDC_ERRMASK   EQU       $9C       Type II read: NR/RNF/CRC/LOST
 FM11_MFDC_READSEC   EQU       $80
 FM11_MFDC_WRITESEC  EQU       $A0
 FM11_MFDC_RESTORE   EQU       $00
