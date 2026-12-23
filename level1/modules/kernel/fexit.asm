@@ -164,6 +164,7 @@ FExitPathOpen       lda       ,y+       ; path open?
 FExitTarget2        decb                ; done?
                     bne       FExitPathOpen ; no, continue looking
 
+                  IFGT    Level-1
                   IFNE    fm11
 * Release the directory references of X (not necessarily D.Proc:
 * failed forks also call FExitTarget). Clear each before detaching.
@@ -182,6 +183,7 @@ FM11ExitCXD         ldx       ,s
                     beq       FM11ExitDirsDone
                     os9       I$Detach
 FM11ExitDirsDone    puls      x
+                  ENDC
                   ENDC
 * Clean up memory process had
                     clra                ; get starting block

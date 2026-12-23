@@ -90,11 +90,14 @@ name                fcs       /Krn/
 OS9Cold             equ       *         ; define assembler symbol
                     orcc      #IntMasks ; mask interrupts
                   IFNE    H6309
-* NitrOS-9/6309 Level 1 runs the processor in native mode.  Do this
+                  IFNE    fm11
+* FM-11 Level 1 runs the processor in native mode.  Do this
 * before creating any interrupt/SWI register frames; defs/os9.d selects
 * the matching 6309 R$ layout when H6309 is set.  Reset always enters
 * 6309 emulation mode, so LDMD is the first 6309-specific operation here.
+* Other 6309 ports set native mode (with full-frame FIRQ) in rel.
                     ldmd      #$01      ; enable HD6309 native mode
+                  ENDC
                   ENDC
                     lds       #$500     ; set the system stack
                   IFNE    BtPreld ; begin conditional assembly for BtPreld

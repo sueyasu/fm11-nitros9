@@ -201,6 +201,7 @@ FForkTarget         lda       ,x+       ; load A from ,x+
                     puls      x,u       ; restore pointers to descriptors
                   ENDC
 * Copy CWD and CXD info (Device Entry pointers and directory PSN) to new descriptor
+                  IFGT    Level-1
                   IFNE    fm11
 * Each inherited directory owns one reference, even when both use
 * the same device. The common fork-error cleanup releases these too.
@@ -217,6 +218,7 @@ FM11ForkCXD         ldx       ,s
                     bne       FM11ForkDirsDone
                     dec       V$USRS,x
 FM11ForkDirsDone    puls      x
+                  ENDC
                   ENDC
                     leax      P$DIO,x   ; compute P$DIO,x into X
                     leau      P$DIO,u   ; compute P$DIO,u into U
