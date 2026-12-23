@@ -67,8 +67,9 @@ DAT.Addr            EQU       -(DAT.BlSz/256)
 DAT.Task            EQU       FM11_MMR_TASK
 DAT.Regs            EQU       FM11_MMR_BASE
 
-* NitrOS-9 software task allocation is independent of the initial
-* hardware task-0/task-1 bring-up policy.
+* NitrOS-9 software task allocation (32 tasks) is independent of the
+* hardware bank cache: bank 0 is the system map and banks 1-15 cache
+* user DAT images under tag control (see FM11_L2_BANKTAGS below).
 DAT.TkCt            EQU       32
 
 DAT.BlMx            EQU       $7F
@@ -110,6 +111,16 @@ FM11_L2_SWI          EQU       $FE20
 FM11_L2_NMI          EQU       $FE28
 FM11_L2_STATE        EQU       $FEC0
 FM11_L2_USERS        EQU       $FEC6
+* Hardware bank cache tags live in fixed SRAM between the trampoline
+* state block and its SWI stack.  Bank 0 is the resident system map;
+* banks 1-15 cache user DAT images.  Each tag byte holds the software
+* task number times two (the D.TskIPt offset); zero means invalid, so
+* the zero-filled trampoline payload initializes the cache empty and an
+* unprogrammed bank is never selected.  BANKVICTIM is the next bank
+* index (0-14, bank = index+1) to evict on a cache miss.
+FM11_HW_BANKS        EQU       15
+FM11_L2_BANKTAGS     EQU       $FEC8
+FM11_L2_BANKVICTIM   EQU       FM11_L2_BANKTAGS+FM11_HW_BANKS
 FM11_L2_SWISTACK     EQU       $FEE0
 FM11_L2_RETUSR       EQU       $FF00
 FM11_L2_JMPUSR       EQU       $FF20

@@ -123,6 +123,15 @@ FM11TrKind          fcb       0
 FM11TrTarget        fcb       0
 FM11TrFlipCC        fcb       0
 
+* Bank-cache tags and the round-robin victim index.  The payload copy
+* that installs this trampoline therefore also empties the cache: a
+* zero tag never matches a user software task (task 0 is the resident
+* system bank and is never cached), so no bank is selected before the
+* task loader has programmed it.
+                    fill      $00,(FM11_L2_BANKTAGS-FM11_L2_TRAMP)-(*-FM11TrImageStart)
+FM11TrBankTags      fill      $00,FM11_HW_BANKS
+FM11TrBankVictim    fcb       0
+
                     fill      $00,(FM11_L2_SWISTACK-FM11_L2_TRAMP)-(*-FM11TrImageStart)
 FM11TrSWIStack      fill      $00,R$Size
 
@@ -172,7 +181,8 @@ FM11TrDATBuf        fill      $00,FM11_MMR_PAGES
                     fill      $00,(FM11_L2_SETTASK-FM11_L2_TRAMP)-(*-FM11TrImageStart)
 FM11TrSetTask
 * Preserve the caller-visible register set.  The loader uses D/X/Y/U as
-* scratch while task 1 is being programmed, but its callers retain them.
+* scratch while the destination bank is being programmed, but its
+* callers retain them.
                     pshs      cc,d,x,y,u
                     orcc      #IntMasks
                     tfr       d,y
