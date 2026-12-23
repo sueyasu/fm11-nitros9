@@ -6,7 +6,8 @@
 * are translated through the active Level 2 4 KiB MMR mapping.
 *
 * Result waiting is IRQ-driven (MDC status bit 6, as in Fujitsu's
-* Hard driver) with bounded polling fallback.
+* Hard driver) with bounded polling fallback.  The FDC2 bit 7 IRQ
+* gate is open only while a waiter is armed.
 * Private SetStat services write the ROM IPL and the 21-sector Level 2
 * kernel track into the reserved physical boot area.
 ********************************************************************
@@ -25,6 +26,8 @@ MDCCommandReady     equ       $80
 MDCError            equ       $80
 MDCBinaryMask       equ       $70
 MDCDMA2Select       equ       $20
+MDCIRQGate          equ       $80       FDC2 bit 7: result IRQ gate
+MDCSelectBit2       equ       $04       FDC2 bit 2: Fujitsu $E4 base bit
 
 AssetBlocks         equ       1
 HDIPLAssetBytes     equ       512
@@ -54,6 +57,7 @@ V.IRQCount          rmb       1       result bytes collected by IRQ
 V.AssetBlk          rmb       2
 V.AssetMap          rmb       2
 V.AssetLen          rmb       2
+V.Select            rmb       1       shadow of last FDC2 write
 
 name                fcs       /llfm11hd/
                     fcb       edition
@@ -71,6 +75,7 @@ ll_init             clr       V.IRQRegistered,u
                     clr       V.IRQActive,u
                     clr       V.IRQWait,u
                     clr       V.IRQDone,u
+                    clr       V.Select,u
                     clrb
                     andcc     #^Carry
                     rts
@@ -92,7 +97,14 @@ SelectDrive         lda       PD.DRV,y
                     pshs      a
                     lsra
                     anda      #$03
-                    ora       #MDCDMA2Select+$84
+                    ora       #MDCDMA2Select+MDCSelectBit2
+* Open the result IRQ gate only while a waiter is armed; polling
+* contexts (system process, fallback, asset writes) keep it closed
+* so no handler can claim or drain their result.
+                    tst       V.IRQActive,u
+                    beq       SD_Write
+                    ora       #MDCIRQGate
+SD_Write            sta       V.Select,u
                     sta       >FM11_MDC_SELECT
                     puls      a
                     andcc     #^Carry
@@ -133,14 +145,12 @@ WR_SleepLoop        tst       V.IRQDone,u
                     leax      -1,x
                     bra       WR_SleepLoop
 WR_SleepAbort       puls      x
-WR_Abort            clr       V.IRQWait,u
-                    clr       V.IRQActive,u
+WR_Abort            lbsr      MdcDisarm
                     puls      cc
                     orcc      #Carry
                     ldb       #E$PrcAbt
                     rts
-WR_Timeout          clr       V.IRQWait,u
-                    clr       V.IRQActive,u
+WR_Timeout          lbsr      MdcDisarm
                     puls      cc
                     tst       V.IRQCount,u
                     bne       WR_DrainRest
@@ -154,8 +164,7 @@ WR_Timeout          clr       V.IRQWait,u
 WR_NotRdy           orcc      #Carry
                     ldb       #E$NotRdy
                     rts
-WR_IRQDone          clr       V.IRQWait,u
-                    clr       V.IRQActive,u
+WR_IRQDone          lbsr      MdcDisarm
                     puls      cc
 WR_DrainRest        ldb       #10
                     subb      V.IRQCount,u
@@ -718,6 +727,7 @@ MdcIRQPacket        fcb       0,MDCResultReady,1
 MdcArmWait          pshs      cc,d,x,y
                     orcc      #IntMasks
                     clr       V.IRQActive,u
+                    lbsr      MdcGateClose  polling decision: gate closed
                     lda       ,s
                     bita      #IRQMask
                     lbne      MdcArmDone
@@ -756,19 +766,27 @@ MdcArmRegd          inc       V.IRQRegistered,u
 MdcArmSet           clr       V.IRQDone,u
                     clr       V.IRQCount,u
                     inc       V.IRQActive,u
+* Open the gate last, still masked and before the caller issues the
+* command, so delivery implies an armed, registered waiter.
+                    lda       V.Select,u
+                    ora       #MDCIRQGate
+                    sta       V.Select,u
+                    sta       >FM11_MDC_SELECT
 MdcArmDone          puls      cc,d,x,y
                     rts
 
 * IRQ service: U = our statics.  Drain up to 10 result bytes into
-* V.Result0/V.ResultBuf, then wake the waiter.  A result with no
-* active command is stale; drain and discard it to clear bit 6.
-MdcIRQService       lda       >FM11_MDC_STATUS
+* V.Result0/V.ResultBuf, close the gate, then wake the waiter.
+* Inactive or already-collected means the result belongs to a
+* polling waiter (or is stale for WaitReady to drain): pass it on
+* with carry set, never drain or claim it (FDD FdcIRQService rule).
+MdcIRQService       tst       V.IRQActive,u
+                    beq       MdcIRQOther
+                    tst       V.IRQDone,u
+                    bne       MdcIRQOther
+                    lda       >FM11_MDC_STATUS
                     bita      #MDCResultReady
                     beq       MdcIRQOther
-                    tst       V.IRQActive,u
-                    beq       MdcIRQStale
-                    tst       V.IRQDone,u
-                    bne       MdcIRQStale
                     leax      V.Result0,u
                     clrb
 MdcIRQCollect       lda       >FM11_MDC_STATUS
@@ -791,6 +809,9 @@ MdcIRQDataRdy       puls      b,x
                     bne       MdcIRQCollect
 MdcIRQWake          stb       V.IRQCount,u
                     inc       V.IRQDone,u
+* Close the gate before waking, even if bit 6 stays asserted for a
+* partial collect; WaitResult drains any remainder by polling.
+                    lbsr      MdcGateClose
                     lda       V.IRQWait,u
                     beq       MdcIRQAck
                     clr       V.IRQWait,u
@@ -799,21 +820,30 @@ MdcIRQWake          stb       V.IRQCount,u
 MdcIRQAck           clrb
                     andcc     #^Carry
                     rts
-MdcIRQStale         ldb       #32
-MdcIRQStaleLoop     lda       >FM11_MDC_STATUS
-                    bita      #MDCResultReady
-                    beq       MdcIRQAck
-                    lda       >FM11_MDC_DATA
-                    decb
-                    bne       MdcIRQStaleLoop
-                    bra       MdcIRQAck
 MdcIRQOther         orcc      #Carry
                     rts
 
+* Close the FDC2 result IRQ gate via the V.Select shadow, keeping
+* drive bits 0-1, DMA channel bits 5-6 and bit 2.  No write when
+* the shadow shows the gate already closed, so ll_term before the
+* first SelectDrive cannot disturb drive/DMA selection.
+* Clobbers A only.
+MdcGateClose        lda       V.Select,u
+                    bita      #MDCIRQGate
+                    beq       MdcGateDone
+                    anda      #^MDCIRQGate
+                    sta       V.Select,u
+                    sta       >FM11_MDC_SELECT
+MdcGateDone         rts
+
+* Disarm the waiter and close the gate.  Clobbers A only.
+MdcDisarm           clr       V.IRQWait,u
+                    clr       V.IRQActive,u
+                    bra       MdcGateClose
+
 MdcIRQTerm          pshs      cc,y
                     orcc      #IntMasks
-                    clr       V.IRQWait,u
-                    clr       V.IRQActive,u
+                    lbsr      MdcDisarm
                     tst       V.IRQRegistered,u
                     beq       MdcIRQTermDone
                     clr       V.IRQRegistered,u
