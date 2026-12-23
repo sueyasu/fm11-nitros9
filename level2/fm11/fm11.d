@@ -118,8 +118,10 @@ FM11_L2_USERS        EQU       $FEC6
 * the zero-filled trampoline payload initializes the cache empty and an
 * unprogrammed bank is never selected.  BANKVICTIM is the next bank
 * index (0-14, bank = index+1) to evict on a cache miss.
+* $FEC8/$FEC9 are FM11_EVENT_PENDING/ENABLED (below), so the tags
+* start at $FECA: tags $FECA-$FED8, victim $FED9, clear of SWISTACK.
 FM11_HW_BANKS        EQU       15
-FM11_L2_BANKTAGS     EQU       $FEC8
+FM11_L2_BANKTAGS     EQU       $FECA
 FM11_L2_BANKVICTIM   EQU       FM11_L2_BANKTAGS+FM11_HW_BANKS
 FM11_L2_SWISTACK     EQU       $FEE0
 FM11_L2_RETUSR       EQU       $FF00

@@ -7,7 +7,36 @@ only loads on a miss, evicting round-robin.  F$SetTsk/F$DelTsk/
 F$RelTsk invalidate the matching tag.
 """
 
+import pathlib
+import re
+
 BANKS = 15
+
+# The tag array lives in fixed SRAM shared with other allocations.
+# Assert it overlaps none of them: tags at $FEC8 once aliased
+# FM11_EVENT_PENDING/ENABLED, and invalidating the bank-2 tag cleared
+# EVENT_ENABLED, discarding every keyboard FIRQ.
+_defs = (pathlib.Path(__file__).resolve().parents[2]
+         / "level2/fm11/fm11.d").read_text()
+
+
+def _equ(name):
+    match = re.search(rf"^{name}\s+(?:EQU|equ)\s+\$([0-9A-Fa-f]+)",
+                      _defs, re.M)
+    assert match, f"{name} not found in fm11.d"
+    return int(match.group(1), 16)
+
+
+_tags = _equ("FM11_L2_BANKTAGS")
+_tag_end = _tags + BANKS + 1  # tags plus victim byte, exclusive
+for _name, _size in (("FM11_L2_STATE", 6), ("FM11_L2_USERS", 2),
+                     ("FM11_EVENT_PENDING", 1),
+                     ("FM11_EVENT_ENABLED", 1),
+                     ("FM11_L2_SWISTACK", 0x20)):
+    _addr = _equ(_name)
+    assert _tag_end <= _addr or _addr + _size <= _tags, (
+        f"bank tags ${_tags:04X}-${_tag_end - 1:04X} overlap {_name} "
+        f"at ${_addr:04X}")
 
 
 class BankCache:
