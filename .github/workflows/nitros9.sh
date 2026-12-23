@@ -6,15 +6,24 @@ set -euo pipefail
 
 ls -al
 export NITROS9DIR="$(pwd)"
-# The workflow checks nitros9-languages out inside the workspace, but this
+# The workflow checks nitros9-languages and nitros9-apps out inside the workspace, but this
 # script runs under sudo, which drops the workflow's LANGUAGES setting, and
-# the recipes otherwise look for the checkout beside NITROS9DIR.
+# the recipes otherwise look for the checkouts beside NITROS9DIR.
 if [ -d "$NITROS9DIR/nitros9-languages" ]; then
     export LANGUAGES="$NITROS9DIR/nitros9-languages"
+fi
+if [ -d "$NITROS9DIR/nitros9-apps" ]; then
+    export NITROS9_APPS_DIR="$NITROS9DIR/nitros9-apps"
 fi
 if [ -d "$NITROS9DIR/nitros9-games" ]; then
     export NITROS9_GAMES_DIR="$NITROS9DIR/nitros9-games"
 fi
+
+# The nitros9-apps programs on the Pico-Thing mega images are cross-built with
+# c3.  Build it from the languages checkout, so that the result does not depend
+# on whether, or which, c3 is installed on the host.
+make -C "${LANGUAGES:-$NITROS9DIR/../nitros9-languages}/c3" install PREFIX="$NITROS9DIR/.c3"
+export PATH="$NITROS9DIR/.c3/bin:$PATH"
 
 # Catch unresolved merges and makefile parse failures in every recipe, including
 # optional recipes that are too expensive or dependency-heavy for routine CI.
@@ -63,6 +72,10 @@ make -C recipes/picothing/l2
 make -C recipes/picothing/l2_6309
 make -C recipes/picothing/l2dw
 make -C recipes/picothing/l2dw_6309
+make -C recipes/picothing/l1_mega
+make -C recipes/picothing/l1_mega_6309
+make -C recipes/picothing/l1dw_mega
+make -C recipes/picothing/l1dw_mega_6309
 make -C recipes/picothing/l2_mega
 make -C recipes/picothing/l2_mega_6309
 make -C recipes/picothing/l2dw_mega
