@@ -60,26 +60,18 @@ BannLen             equ       *-Banner
 
                     ifeq      ROM
 DefDev              equ       *
-                  IFNE    fm11
-                    fcc       "/DD"
-                  ELSE
                     ifne      DD
                     fcc       "/DD"
                     else
                     fcc       "/H0"
                     endc
-                  ENDC
                     fcb       C$CR
 HDDev               equ       *
-                  IFNE    fm11
-                    fcc       "/DD/"
-                  ELSE
                     ifne      DD
                     fcc       "/DD/"
                     else
                     fcc       "/H0/"
                     endc
-                  ENDC
 ExecDir             fcc       "CMDS"
                     fcb       C$CR
                     endc
@@ -114,7 +106,6 @@ ShellPrm            equ       *
                     fcc       "i=/term"
                   ELSE
                     fcc       "i=/1"
-                  ENDC
                   ENDC
                     endc
 CRtn                fcb       C$CR
@@ -214,11 +205,6 @@ SignOn
                     leax      >DefTime,pcr
                     os9       F$STime             set time to default
 
-* FM-11 RAM bring-up has no RBF/default disk yet.
-                  IFNE    FM11RAM
-                    bra       L0125
-                  ENDC
-
                     ifeq      ROM
 * Change EXEC and DATA dirs
                     leax      >ExecDir,pcr
@@ -272,11 +258,6 @@ L0151               lda       b,y
                     bpl       L0151
                     endc
                     endc
-
-* Diskless FM-11 bring-up: resident Shell is in OS9Boot.
-                  IFNE    FM11RAM
-                    bra       L0186
-                  ENDC
 
                     ifeq      ROM
 * Fork shell startup here
