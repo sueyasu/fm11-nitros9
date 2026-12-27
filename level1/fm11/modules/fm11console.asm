@@ -42,7 +42,7 @@ FM11_SUB_SHARED     equ       $FC80
 SUB_CHAR_OUT        equ       $12
 SUB_STRING_OUT      equ       $03
 SUB_INKEY2          equ       $2D
-SUB_WAIT_MAX        equ       $FFFF
+SUB_WAIT_TICKS      equ       1200      0.5 s at PTM T3 2400 Hz
 ANSI_ESC            equ       $1B
 ANSI_NORMAL         equ       0
 ANSI_ESCSTATE       equ       1
@@ -1112,22 +1112,15 @@ KPQueued            bra       KPFetch
 
 KPFetch             pshs      y
                     ldy       V.PORT,u
-                    ldx       #SUB_WAIT_MAX
-KPWaitReady         lda       ,y
-                    bpl       KPHalt
-                    leax      -1,x
-                    cmpx      #0
-                    bne       KPWaitReady
-                    lbra      KPFail
+                    clrb
+                    lbsr      SubWait
+                    lbcs      KPFail
 
 KPHalt              lda       #$80
                     sta       ,y
-                    ldx       #SUB_WAIT_MAX
-KPWaitHalt          lda       ,y
-                    bmi       KPInstall
-                    leax      -1,x
-                    cmpx      #0
-                    bne       KPWaitHalt
+                    ldb       #$80
+                    lbsr      SubWait
+                    bcc       KPInstall
                     clr       ,y
                     lbra      KPFail
 
@@ -1139,13 +1132,9 @@ KPInstall           clr       >FM11_SUB_SHARED
                     clr       >FM11_SUB_SHARED+4
 
                     clr       ,y
-                    ldx       #SUB_WAIT_MAX
-KPWaitDone          lda       ,y
-                    bpl       KPResult
-                    leax      -1,x
-                    cmpx      #0
-                    bne       KPWaitDone
-                    lbra      KPFail
+                    clrb
+                    lbsr      SubWait
+                    lbcs      KPFail
 
 KPResult            lda       >FM11_SUB_SHARED+3
                     beq       KPAscii
@@ -1280,22 +1269,15 @@ ScreenPutC          pshs      a,b,x,y
 SPCStart            pshs      a,b,x
                     ldy       V.PORT,u
 
-                    ldx       #SUB_WAIT_MAX
-SPCWaitReady        lda       ,y
-                    bpl       SPCHalt
-                    leax      -1,x
-                    cmpx      #0
-                    bne       SPCWaitReady
-                    lbra      SPCFail
+                    clrb
+                    lbsr      SubWait
+                    lbcs      SPCFail
 
 SPCHalt             lda       #$80
                     sta       ,y
-                    ldx       #SUB_WAIT_MAX
-SPCWaitHalt         lda       ,y
-                    bmi       SPCInstall
-                    leax      -1,x
-                    cmpx      #0
-                    bne       SPCWaitHalt
+                    ldb       #$80
+                    lbsr      SubWait
+                    bcc       SPCInstall
                     clr       ,y
                     lbra      SPCFail
 
@@ -1329,13 +1311,9 @@ SPCRectPayload      ldx       2,s
                     ldy       #FM11_SUB_SHARED+3
                     bra       SPCCopy
 SPCRelease          clr       ,y
-                    ldx       #SUB_WAIT_MAX
-SPCWaitDone         lda       ,y
-                    bpl       SPCDone
-                    leax      -1,x
-                    cmpx      #0
-                    bne       SPCWaitDone
-                    lbra      SPCFail
+                    clrb
+                    lbsr      SubWait
+                    lbcs      SPCFail
 
 SPCDone             leas      4,s
                     andcc     #^Carry
@@ -1344,6 +1322,36 @@ SPCDone             leas      4,s
 SPCFail             leas      4,s
                     orcc      #Carry
                     puls      a,b,x,y,pc
+
+* Y=FD05, B=expected bit 7. Carry indicates timeout.
+* T3 is a free-running 16-bit down-counter at 2400 Hz, configured
+* by IPL/clock. Do NOT reload: disk requests may hold timestamps too.
+* The PTM read latch is shared with T2 clock IRQ, so mask both interrupts
+* for each paired MSB/LSB read. Modular subtraction handles counter wrap.
+SubWait             pshs      b
+                    lda       ,y
+                    eora      ,s
+                    bpl       SubWaitOK
+                    pshs      cc
+                    orcc      #IntMasks
+                    ldx       >$FD3E
+                    puls      cc
+SubWaitPoll         lda       ,y
+                    eora      ,s
+                    bpl       SubWaitOK
+                    pshs      cc
+                    orcc      #IntMasks
+                    ldd       >$FD3E
+                    puls      cc
+                    pshs      d
+                    tfr       x,d
+                    subd      ,s++
+                    cmpd      #SUB_WAIT_TICKS
+                    blo       SubWaitPoll
+                    orcc      #Carry
+                    puls      b,pc
+SubWaitOK           andcc     #^Carry
+                    puls      b,pc
 
                     emod
 ModSize             equ       *
