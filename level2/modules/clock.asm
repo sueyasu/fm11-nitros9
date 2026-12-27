@@ -342,6 +342,12 @@ LinkOk              sty       <D.Clock2 save Clock2 entry point
                     std       >$FD3A
                     lda       #PTM_CTRL_IRQ
                     sta       >PTM_CTRL1
+* T3: free-running 2400 Hz deadline clock, no interrupt or output.
+* CR2 bit 0 is clear, selecting CR3 at FD38.
+                    lda       #1
+                    sta       >$FD38
+                    ldd       #$FFFF
+                    std       >$FD3E
                     ldd       #PTM_RELOAD
                     std       >PTM_COUNT1
                     lda       >PTM_STATUS

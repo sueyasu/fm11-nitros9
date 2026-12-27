@@ -30,7 +30,6 @@ D2TotalSectors      equ       40*D2SectorsPerCyl
 HD2SectorsPerSide   equ       26
 HD2SectorsPerCyl    equ       52
 HD2TotalSectors     equ       77*HD2SectorsPerCyl
-PIOTimeout          equ       0
 FM11UseDMA0         equ       1
 
 * SS.WTrk must feed one complete revolution to the FDC without a DMA gap.
@@ -207,15 +206,14 @@ AdvanceSector       lbsr      Advance
 ********************************************************************
                   IFEQ      FM11UseDMA0
 WaitDRQ             pshs      x
-                    ldx       #PIOTimeout
+                    lbsr      FdcTimeStart
 WaitDRQLoop         lda       >FM11_MFDC_STATUS
                     bita      #FM11_MFDC_ERRMASK
                     lbne      PIOReadError
                     bita      #FM11_MFDC_DRQ
                     lbne       WaitDRQDone
-                    leax      -1,x
-                    cmpx      #0
-                    lbne       WaitDRQLoop
+                    lbsr      FdcTimePending
+                    bcs       WaitDRQLoop
 PIOReadError        puls      x
                     orcc      #Carry
                     ldb       #E$Read
@@ -311,16 +309,12 @@ SetupDMA1Address    pshs      d,x,y
 * DMA0Wait - wait for DMA completion or error.
 ********************************************************************
 DMA0Wait            pshs      x,b
-                    ldb       #8
-DMA0WaitOuter       ldx       #PIOTimeout
+                    lbsr      FdcTimeStart
 DMA0WaitLoop        lda       >FM11_DMA0_MODE
                     bita      #FM11_DMA_DONE
                     lbne       DMA0WaitDone
-                    leax      -1,x
-                    cmpx      #0
-                    lbne       DMA0WaitLoop
-                    decb
-                    bne       DMA0WaitOuter
+                    lbsr      FdcTimePending
+                    bcs       DMA0WaitLoop
 DMA0WaitError       puls      b,x
                     orcc      #Carry
                     rts
@@ -332,16 +326,12 @@ DMA0WaitDone        lda       >FM11_DMA0_COUNT_H
                     rts
 
 DMA1Wait            pshs      x,b
-                    ldb       #8
-DMA1WaitOuter       ldx       #PIOTimeout
+                    lbsr      FdcTimeStart
 DMA1WaitLoop        lda       >FM11_DMA1_MODE
                     bita      #FM11_DMA_DONE
                     lbne       DMA1WaitDone
-                    leax      -1,x
-                    cmpx      #0
-                    lbne       DMA1WaitLoop
-                    decb
-                    bne       DMA1WaitOuter
+                    lbsr      FdcTimePending
+                    bcs       DMA1WaitLoop
 DMA1WaitError       puls      b,x
                     orcc      #Carry
                     rts
@@ -449,15 +439,14 @@ ReadDone            puls      y
 ReadPIORet          rts
 
 WaitWriteDRQ        pshs      x
-                    ldx       #PIOTimeout
+                    lbsr      FdcTimeStart
 WaitWriteLoop       lda       >FM11_MFDC_STATUS
                     bita      #FM11_FDC_WRITEERR
                     lbne       PIOWriteError
                     bita      #FM11_MFDC_DRQ
                     lbne       WaitWriteDone
-                    leax      -1,x
-                    cmpx      #0
-                    lbne       WaitWriteLoop
+                    lbsr      FdcTimePending
+                    bcs       WaitWriteLoop
 PIOWriteError       puls      x
                     orcc      #Carry
                     ldb       #E$Write
@@ -1432,15 +1421,12 @@ WaitStdFDC          pshs      y
                     bsr       WaitFDC
                     puls      y,pc
 WaitFDC             pshs      x,b
-                    ldb       #16
-WaitFDCOuter        ldx       #0
+                    lbsr      FdcTimeStart
 WaitFDCBusy         lda       ,y
                     bita      #FM11_FDC_BUSY
                     beq       WaitFDCDone
-                    leax      -1,x
-                    bne       WaitFDCBusy
-                    decb
-                    bne       WaitFDCOuter
+                    lbsr      FdcTimePending
+                    bcs       WaitFDCBusy
                     orcc      #Carry
                     puls      x,b,pc
 WaitFDCDone         andcc     #^Carry
@@ -1491,6 +1477,8 @@ FloppyUnitB         pshs      a
                     tfr       a,b
                     puls      a,pc
 FloppyUnits         fcb       0,1,4,5,$FF,$FF,$FF,$FF,2,3,6,7
+
+                    use       fm11fdctime.asm
 
                     emod
 eom                 equ       *

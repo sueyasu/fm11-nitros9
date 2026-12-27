@@ -157,12 +157,12 @@ SetupDMA1           tfr       x,d
                     sta       >FM11_DMA1_MODE
                     rts
 
-DMA1Wait            ldx       #$FFFF
+DMA1Wait            lbsr      FdcTimeStart
 DMA1WaitLoop        lda       >FM11_DMA1_MODE
                     bita      #FM11_DMA_DONE
                     bne       DMA1WaitDone
-                    leax      -1,x
-                    bne       DMA1WaitLoop
+                    lbsr      FdcTimePending
+                    bcs       DMA1WaitLoop
 DMA1WaitError       orcc      #Carry
                     rts
 DMA1WaitDone        lda       >FM11_DMA1_COUNT_H
@@ -230,21 +230,20 @@ HWType1Done         rts
 
 * Bounded BUSY wait, including worst-case full-stroke seeks.
 * Return A = final status, carry set only on timeout.
-HWWaitFDC           ldb       #16
-HWWaitOuter         ldx       #0
+HWWaitFDC           lbsr      FdcTimeStart
 HWWaitBusy          lda       >FM11_FDC_STATUS
                     bita      #FM11_FDC_BUSY
                     beq       HWWaitDone
-                    leax      -1,x
-                    bne       HWWaitBusy
-                    decb
-                    bne       HWWaitOuter
+                    lbsr      FdcTimePending
+                    bcs       HWWaitBusy
                     orcc      #Carry
                     rts
 HWWaitDone          andcc     #^Carry
                     rts
 
 Address             fdb       FM11_FDC_CMD
+
+                    use       fm11fdctime.asm
 
                     emod
 eom                 equ       *

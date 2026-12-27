@@ -921,15 +921,12 @@ WaitStdFDC          pshs      y
                     bsr       WaitFDC
                     puls      y,pc
 WaitFDC             pshs      x,b
-                    ldb       #16
-WaitFDCOuter        ldx       #0
+                    lbsr      FdcTimeStart
 WaitFDCBusy         lda       ,y
                     bita      #FM11_FDC_BUSY
                     beq       WaitFDCDone
-                    leax      -1,x
-                    bne       WaitFDCBusy
-                    decb
-                    bne       WaitFDCOuter
+                    lbsr      FdcTimePending
+                    bcs       WaitFDCBusy
                     orcc      #Carry
                     puls      x,b,pc
 WaitFDCDone         andcc     #^Carry
@@ -961,22 +958,19 @@ AbortHD             clr       >FM11_DMA1_MODE
 
 * Push in one register mask, so the common PULS restores X and Y in order.
 WaitDMA0            pshs      b,x,y
-                    ldx       #FM11_DMA0_MODE
+                    ldy       #FM11_DMA0_MODE
                     bra       WaitDMA
 WaitDMA1            pshs      b,x,y
-                    ldx       #FM11_DMA1_MODE
-WaitDMA             ldb       #8
-WaitDMAOuter        ldy       #0
-WaitDMALoop         lda       ,x
+                    ldy       #FM11_DMA1_MODE
+WaitDMA             lbsr      FdcTimeStart
+WaitDMALoop         lda       ,y
                     bita      #FM11_DMA_DONE
                     bne       WaitDMADone
-                    leay      -1,y
-                    bne       WaitDMALoop
-                    decb
-                    bne       WaitDMAOuter
+                    lbsr      FdcTimePending
+                    bcs       WaitDMALoop
 WaitDMAFail         orcc      #Carry
                     puls      b,y,x,pc
-WaitDMADone         cmpx      #FM11_DMA0_MODE
+WaitDMADone         cmpy      #FM11_DMA0_MODE
                     bne       WaitDMA1Count
                     ldx       #FM11_DMA0_COUNT_H
                     bra       WaitDMACount
@@ -1002,6 +996,8 @@ FloppyUnitB         pshs      a
                     tfr       a,b
                     puls      a,pc
 FloppyUnits         fcb       0,1,4,5,$FF,$FF,$FF,$FF,2,3,6,7
+
+                    use       fm11fdctime.asm
 
                     emod
 eom                 equ       *
