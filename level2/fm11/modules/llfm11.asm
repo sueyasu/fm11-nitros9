@@ -62,7 +62,7 @@ V.AssetBlk          rmb       2       ; Cobbler asset physical 8 KiB block
 V.AssetMap          rmb       2       ; temporary process logical mapping
 V.AssetLen          rmb       2       ; bytes copied to the asset bounce block
 
-V.RunCount          rmb       1
+V.AssetCnt          rmb       1
 V.CylPos            rmb       8                   physical cylinders; $FF unknown
 V.IRQRegistered     rmb       1
 V.IRQFallback       rmb       1
@@ -194,56 +194,9 @@ Advance             inc       V.LocalSect+2,u
 AdvBuf              inc       V.LocalBuf,u
                     rts
 
-* Count is computed before issuing the command. Use the initial sector
-* register, not its value after the multiple-record command.
-* Bounded to one side-track and one DMA mapping page (L2).
-ChunkCount          lbsr      FloppyUnitA
-                    cmpa      #4
-                    bhs       ChunkHD
-                  IFEQ      FM11UseDMA0
-                    lda       #1
-                    rts
-                  ENDC
-                    lda       #D2SectorsPerSide+1
-                    suba      >FM11_MFDC_SECTOR
-                    bra       ChunkLimit
-ChunkHD             lda       #HD2SectorsPerSide+1
-                    suba      >FM11_FDC_SECTOR
-* Cylinder 0/head 0 may contain 128-byte boot sectors.
-                    ldx       V.LocalSect+1,u
-                    cmpx      #HD2SectorsPerSide
-                    bhs       ChunkLimit
-                    lda       #1
-ChunkLimit          cmpa      V.LocalCnt,u
-                    bls       ChunkMemory
-                    lda       V.LocalCnt,u
-ChunkMemory         pshs      a
-                    lda       V.LocalBuf,u
-                    anda      #$0F
-                    nega
-                    adda      #16
-                    tst       V.LocalBuf+1,u
-                    beq       ChunkAligned
-                    deca
-                    bne       ChunkAligned
-                    lda       #1
-ChunkAligned        cmpa      ,s
-                    blo       ChunkDone
-                    lda       ,s
-ChunkDone           leas      1,s
-                    rts
-
-* A=single-record command; B=count. Preserve count on stack at caller.
-MultiCommand        cmpb      #1
-                    bls       MultiDone
-                    ora       #$10
-MultiDone           rts
-
-AdvanceChunk        lda       V.RunCount,u
-AdvanceRun          lbsr      Advance
+* Advance the request only after one successful physical sector.
+AdvanceSector       lbsr      Advance
                     dec       V.LocalCnt,u
-                    deca
-                    bne       AdvanceRun
                     rts
 
 ********************************************************************
@@ -420,14 +373,12 @@ ReadSectorDMA       pshs      cc
                     orcc      #IntMasks
                     ldx       V.LocalBuf,u
                     lbsr      SetupDMA0Address
-                    lda       V.RunCount,u
+                    lda       #1
                     sta       >FM11_DMA0_COUNT_H
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE
                     sta       >FM11_DMA0_MODE
                     lda       #FM11_MFDC_READSEC
-                    ldb       V.RunCount,u
-                    lbsr      MultiCommand
                     puls      cc
                     ldx       #FM11_MFDC_CMD
                     ldb       #E$Read
@@ -451,14 +402,12 @@ ReadSector2HD       cmpa      #8
                     orcc      #IntMasks
                     ldx       V.LocalBuf,u
                     lbsr      SetupDMA1Address
-                    lda       V.RunCount,u
+                    lda       #1
                     sta       >FM11_DMA1_COUNT_H
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE
                     sta       >FM11_DMA1_MODE
                     lda       #FM11_FDC_READSEC
-                    ldb       V.RunCount,u
-                    lbsr      MultiCommand
                     puls      cc
                     ldx       #FM11_FDC_CMD
                     ldb       #E$Read
@@ -476,8 +425,6 @@ ReadSector2HD       cmpa      #8
 
 ReadSectorPIO       pshs      y
                     lda       #FM11_MFDC_READSEC
-                    ldb       V.RunCount,u
-                    lbsr      MultiCommand
                     sta       >FM11_MFDC_CMD
                     ldx       V.LocalBuf,u
                     ldy       #256
@@ -535,14 +482,12 @@ WriteSectorDMA      pshs      cc
                     orcc      #IntMasks
                     ldx       V.LocalBuf,u
                     lbsr      SetupDMA0Address
-                    lda       V.RunCount,u
+                    lda       #1
                     sta       >FM11_DMA0_COUNT_H
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA0_MODE
                     lda       #FM11_MFDC_WRITESEC
-                    ldb       V.RunCount,u
-                    lbsr      MultiCommand
                     puls      cc
                     ldx       #FM11_MFDC_CMD
                     ldb       #E$Write
@@ -566,14 +511,12 @@ WriteSector2HD      cmpa      #8
                     orcc      #IntMasks
                     ldx       V.LocalBuf,u
                     lbsr      SetupDMA1Address
-                    lda       V.RunCount,u
+                    lda       #1
                     sta       >FM11_DMA1_COUNT_H
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
                     lda       #FM11_FDC_WRITESEC
-                    ldb       V.RunCount,u
-                    lbsr      MultiCommand
                     puls      cc
                     ldx       #FM11_FDC_CMD
                     ldb       #E$Write
@@ -591,8 +534,6 @@ WriteSector2HD      cmpa      #8
 
 WriteSectorPIO      pshs      y
                     lda       #FM11_MFDC_WRITESEC
-                    ldb       V.RunCount,u
-                    lbsr      MultiCommand
                     sta       >FM11_MFDC_CMD
                     ldx       V.LocalBuf,u
                     ldy       #256
@@ -629,9 +570,9 @@ ll_read             lda       V.PhysSect,u
                     stx       V.LocalBuf,u
 
 ReadLoop            leax      ReadSector,pcr
-                    lbsr      RetryChunk
+                    lbsr      RetrySector
                     lbcs      ReadExit
-                    lbsr      AdvanceChunk
+                    lbsr      AdvanceSector
                     tst       V.LocalCnt,u
                     lbne       ReadLoop
                     clrb
@@ -648,9 +589,9 @@ ll_write            lda       V.PhysSect,u
                     stx       V.LocalBuf,u
 
 WriteLoop           leax      WriteSector,pcr
-                    lbsr      RetryChunk
+                    lbsr      RetrySector
                     lbcs      WriteExit
-                    lbsr      AdvanceChunk
+                    lbsr      AdvanceSector
                     tst       V.LocalCnt,u
                     lbne       WriteLoop
                     clrb
@@ -731,33 +672,31 @@ SectorErrAbort      pshs      b
                     rts
 
 
-* Three attempts per sector/run. Rebuild CHS and DMA from unchanged
+* Three attempts per physical sector. Rebuild CHS and DMA from unchanged
 * request fields; only the caller advances the successful request.
-RetryChunk          pshs      x
+RetrySector          pshs      x
                     lda       #3
                     pshs      a
-RetryChunkLoop      lbsr      SetupCHS
+RetrySectorLoop      lbsr      SetupCHS
                     bcs       RetrySetupError
-                    lbsr      ChunkCount
-                    sta       V.RunCount,u
                     jsr       [1,s]
-                    bcc       RetryChunkDone
+                    bcc       RetrySectorDone
                     cmpb      #E$WP
-                    beq       RetryChunkFail
+                    beq       RetrySectorFail
                     cmpb      #E$PrcAbt
-                    beq       RetryChunkFail
+                    beq       RetrySectorFail
                     bra       RetryAgain
 RetrySetupError     cmpb      #E$Unit
-                    beq       RetryChunkFail
+                    beq       RetrySectorFail
                     cmpb      #E$Sect
-                    beq       RetryChunkFail
+                    beq       RetrySectorFail
                     pshs      b
                     lbsr      DiskIOFailed
                     puls      b
 RetryAgain          dec       ,s
-                    bne       RetryChunkLoop
-RetryChunkFail      orcc      #Carry
-RetryChunkDone      leas      3,s
+                    bne       RetrySectorLoop
+RetrySectorFail      orcc      #Carry
+RetrySectorDone      leas      3,s
                     rts
 
 
@@ -840,7 +779,7 @@ LIPL2D              ora       #FM11_MFDC_MOTOR
                     lda       #1
                     sta       >FM11_MFDC_SECTOR
                     lda       #4
-                    sta       V.RunCount,u
+                    sta       V.AssetCnt,u
                     lbsr      WriteAsset2D256
                     lbcs      LIPLIOExit
                     lbsr      AssetFreeRAM
@@ -895,16 +834,14 @@ LBT2D               ora       #FM11_MFDC_MOTOR
                     lda       #5
                     sta       >FM11_MFDC_SECTOR
                     lda       #12
-                    sta       V.RunCount,u
+                    sta       V.AssetCnt,u
                     lbsr      WriteAsset2D256
                     lbcs      LBTIOExit
                     lda       #1
                     sta       >FM11_MFDC_SIDE
                     sta       >FM11_MFDC_SECTOR
-                    lda       #12
-                    sta       V.LocalBuf,u
                     lda       #9
-                    sta       V.RunCount,u
+                    sta       V.AssetCnt,u
                     lbsr      WriteAsset2D256
                     lbcs      LBTIOExit
                     lbsr      AssetFreeRAM
@@ -922,7 +859,7 @@ LBT2HD              cmpa      #8
                     lda       #1
                     sta       >FM11_FDC_SECTOR
                     lda       #21
-                    sta       V.RunCount,u
+                    sta       V.AssetCnt,u
                     lbsr      WriteAsset2HD256
                     lbcs      LBTIOExit
                     lbsr      AssetFreeRAM
@@ -1075,12 +1012,12 @@ SetupAssetDMA1      lda       V.AssetBlk+1,u
 WriteAsset2D256     pshs      cc
                     orcc      #IntMasks
                     lbsr      SetupAssetDMA0
-                    lda       V.RunCount,u
+                    lda       #1
                     sta       >FM11_DMA0_COUNT_H
                     clr       >FM11_DMA0_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA0_MODE
-                    lda       #FM11_MFDC_WRITESEC+$10
+                    lda       #FM11_MFDC_WRITESEC
                     sta       >FM11_MFDC_CMD
                     puls      cc
                     lbsr      DMA0Wait
@@ -1089,19 +1026,24 @@ WriteAsset2D256     pshs      cc
                     lbcs      WriteAssetError
                     bita      #FM11_FDC_WRITEERR
                     lbne      WriteAssetError
-                    clrb
+                    inc       V.LocalBuf,u
+                    dec       V.AssetCnt,u
+                    beq       WriteAsset2D256Done
+                    inc       >FM11_MFDC_SECTOR
+                    bra       WriteAsset2D256
+WriteAsset2D256Done clrb
                     andcc     #^Carry
                     rts
 
 WriteAsset2HD256    pshs      cc
                     orcc      #IntMasks
                     lbsr      SetupAssetDMA1
-                    lda       V.RunCount,u
+                    lda       #1
                     sta       >FM11_DMA1_COUNT_H
                     clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
-                    lda       #FM11_FDC_WRITESEC+$10
+                    lda       #FM11_FDC_WRITESEC
                     sta       >FM11_FDC_CMD
                     puls      cc
                     lbsr      DMA1Wait
@@ -1110,19 +1052,26 @@ WriteAsset2HD256    pshs      cc
                     lbcs      WriteAssetError
                     bita      #FM11_FDC_WRITEERR
                     lbne      WriteAssetError
-                    clrb
+                    inc       V.LocalBuf,u
+                    dec       V.AssetCnt,u
+                    beq       WriteAsset2HD256Done
+                    inc       >FM11_FDC_SECTOR
+                    bra       WriteAsset2HD256
+WriteAsset2HD256Done clrb
                     andcc     #^Carry
                     rts
 
-WriteAsset2HD128    pshs      cc
+WriteAsset2HD128    lda       #4
+                    sta       V.AssetCnt,u
+Asset128Loop        pshs      cc
                     orcc      #IntMasks
                     lbsr      SetupAssetDMA1
-                    lda       #2
-                    sta       >FM11_DMA1_COUNT_H
-                    clr       >FM11_DMA1_COUNT_L
+                    clr       >FM11_DMA1_COUNT_H
+                    lda       #128
+                    sta       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
-                    lda       #FM11_FDC_WRITESEC+$10
+                    lda       #FM11_FDC_WRITESEC
                     sta       >FM11_FDC_CMD
                     puls      cc
                     lbsr      DMA1Wait
@@ -1131,7 +1080,14 @@ WriteAsset2HD128    pshs      cc
                     lbcs      WriteAssetError
                     bita      #FM11_FDC_WRITEERR
                     lbne      WriteAssetError
-                    clrb
+                    ldd       V.LocalBuf,u
+                    addd      #128
+                    std       V.LocalBuf,u
+                    dec       V.AssetCnt,u
+                    beq       Asset128LoopDone
+                    inc       >FM11_FDC_SECTOR
+                    bra       Asset128Loop
+Asset128LoopDone    clrb
                     andcc     #^Carry
                     rts
 

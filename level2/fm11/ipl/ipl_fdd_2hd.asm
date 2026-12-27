@@ -51,18 +51,21 @@ main                orcc      #$50
                     lda       #1
                     sta       >FM11_FDC_SECTOR
                     ldx       #BOOT_DEST
-                    ldd       #BOOT_SECTORS*256
-                    lbsr      read_run
+                    lda       #BOOT_SECTORS
+                    lbsr      read_sectors
                     lbcs      boot_error
                     jmp       BOOT_ENTRY
 
-* One multiple-record command per side-track, D=bytes, X=destination.
-read_run            clr       >FM11_DMA1_MODE
+* A=sector count on this side, X=destination. Each command transfers
+* exactly one 256-byte sector and waits for DMA and FDC completion.
+read_sectors        pshs      a
+read_next           clr       >FM11_DMA1_MODE
                     stx       >FM11_DMA1_ADDR
+                    ldd       #256
                     std       >FM11_DMA1_COUNT
                     lda       #DMA_READ_MODE
                     sta       >FM11_DMA1_MODE
-                    lda       #$90
+                    lda       #FDC_READSEC
                     sta       >FM11_FDC_CMD
                     ldy       #8
 dma_outer           ldu       #$FFFF
@@ -81,7 +84,7 @@ read_fail           clr       >FM11_DMA1_MODE
                     lda       #$D0
                     sta       >FM11_FDC_CMD
                     orcc      #1
-                    rts
+                    puls      a,pc
 * Reading HD6844 mode acknowledges DE. Once seen, never poll it again.
 dma_done            lda       >FM11_DMA1_COUNT
                     ora       >FM11_DMA1_COUNT+1
@@ -98,8 +101,13 @@ fdc_finish          lda       >FM11_FDC_CMD
                     bra       read_fail
 fdc_idle
                     clr       >FM11_DMA1_MODE
-                    andcc     #$FE
-                    rts
+                    leax      256,x
+                    dec       ,s
+                    beq       read_ok
+                    inc       >FM11_FDC_SECTOR
+                    bra       read_next
+read_ok             andcc     #$FE
+                    puls      a,pc
 boot_error          bra       boot_error
 
                     end       start

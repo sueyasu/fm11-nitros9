@@ -107,7 +107,7 @@ FdcFinish           clr       V.IRQWait,u
                     bne       FdcCheckStatus
 * Missing IRQ (e.g. an older emulator). If the FDC did complete,
 * accept its status and continue using legacy polling for this instance.
-* If still BUSY, fail and let RetryChunk abort/retry.
+* If still BUSY, fail and let RetrySector abort/retry.
                     ldx       3,s
                     lda       ,x
                     bita      #FM11_FDC_BUSY
