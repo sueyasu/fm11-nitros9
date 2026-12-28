@@ -43,7 +43,6 @@ V.LocalSect         rmb       3
 V.LocalCnt          rmb       1
 V.LocalBuf          rmb       2
 V.Attempts          rmb       1
-V.ReadyCnt          rmb       1
 V.Result0           rmb       1
 V.ResultBuf         rmb       9       result bytes 1..9 (IRQ drain)
 V.IRQRegistered     rmb       1
@@ -175,36 +174,32 @@ WR_Timeout          lbsr      MdcDisarm
 * Result arrived but IRQ did not: collect by polling and stop
 * trusting the IRQ path for this instance (older emulator etc.).
                     inc       V.IRQFallback,u
-                    bra       WR_Ready
+                    bra       WR_Poll
 WR_NotRdy           orcc      #Carry
                     ldb       #E$NotRdy
                     rts
 WR_IRQDone          lbsr      MdcDisarm
                     puls      cc
-WR_DrainRest        ldb       #10
-                    subb      V.IRQCount,u
+* IRQ may have drained none, some or all bytes. The rest are read
+* in process context, under one PTM deadline. No IRQ-side spinning.
+WR_DrainRest        ldb       V.IRQCount,u
+                    bra       WR_Collect
+WR_Poll             clrb
+WR_Collect          cmpb      #10
                     beq       WR_Check
-WR_DrainLoop        lda       >FM11_MDC_DATA
-                    decb
-                    bne       WR_DrainLoop
+                    lbsr      FdcTimeStart
+                    pshs      y
+                    leay      V.Result0,u
+WR_CollectLoop      lbsr      MdcReadResultByte
+                    bcs       WR_CollectTimeout
+                    sta       b,y
+                    incb
+                    cmpb      #10
+                    blo       WR_CollectLoop
+                    puls      y
                     bra       WR_Check
-WR_Poll             ldx       #$FFFF
-WR_Wait             lda       >FM11_MDC_STATUS
-                    bita      #MDCResultReady
-                    bne       WR_Ready
-                    leax      -1,x
-                    bne       WR_Wait
-                    orcc      #Carry
-                    ldb       #E$NotRdy
-                    rts
-WR_Ready            lda       >FM11_MDC_DATA
-                    sta       V.Result0,u
-                    pshs      a
-                    ldb       #9
-WR_Drain            lda       >FM11_MDC_DATA
-                    decb
-                    bne       WR_Drain
-                    puls      a
+WR_CollectTimeout   puls      y
+                    bra       WR_NotRdy
 WR_Check            lda       V.Result0,u
                     bita      #MDCError
                     bne       WR_Error
@@ -215,38 +210,6 @@ WR_Error            orcc      #Carry
                     ldb       #E$Read
                     rts
 
-
-********************************************************************
-* WaitReady - drain any stale MDC result, then wait (bounded) for the
-* command-ready status bit before issuing a new command.  A result
-* left over from a timed-out command must never be mistaken for the
-* next command's result.
-* Exit: C clear if ready; C set, B=E$NotRdy on timeout.
-* Clobbers A,B,X.  Y (path descriptor) is preserved.
-********************************************************************
-WaitReady           lda       #64
-                    sta       V.ReadyCnt,u
-WRdy_Outer          ldx       #$FFFF
-WRdy_Wait           lda       >FM11_MDC_STATUS
-                    bita      #MDCResultReady
-                    bne       WRdy_Drain
-                    bita      #MDCCommandReady
-                    bne       WRdy_OK
-                    leax      -1,x
-                    bne       WRdy_Wait
-                    dec       V.ReadyCnt,u
-                    bne       WRdy_Outer
-                    orcc      #Carry
-                    ldb       #E$NotRdy
-                    rts
-WRdy_Drain          ldb       #10
-WRdy_DrLoop         lda       >FM11_MDC_DATA
-                    decb
-                    bne       WRdy_DrLoop
-                    bra       WRdy_Wait
-WRdy_OK             clrb
-                    andcc     #^Carry
-                    rts
 
 ********************************************************************
 * StopDMA2 - disable DMA channel 2 so a late MDC completion cannot
@@ -647,18 +610,9 @@ MdcIRQService       tst       V.IRQActive,u
                     leax      V.Result0,u
                     clrb
 MdcIRQCollect       lda       >FM11_MDC_STATUS
-                    bita      #MDCResultReady
-                    beq       MdcIRQWake
-                    pshs      b,x
-                    ldx       #$FFFF
-MdcIRQDataWait      lda       >FM11_MDC_STATUS
-                    bita      #$01
-                    bne       MdcIRQDataRdy
-                    leax      -1,x
-                    bne       MdcIRQDataWait
-                    puls      b,x
-                    bra       MdcIRQWake
-MdcIRQDataRdy       puls      b,x
+                    anda      #MDCResultReady+1
+                    cmpa      #MDCResultReady+1
+                    bne       MdcIRQWake
                     lda       >FM11_MDC_DATA
                     sta       ,x+
                     incb
@@ -667,7 +621,7 @@ MdcIRQDataRdy       puls      b,x
 MdcIRQWake          stb       V.IRQCount,u
                     inc       V.IRQDone,u
 * Close the gate before waking, even if bit 6 stays asserted for a
-* partial collect; WaitResult drains any remainder by polling.
+* partial collect; WaitResult reads the remainder with a PTM deadline.
                     lbsr      MdcGateClose
                     lda       V.IRQWait,u
                     beq       MdcIRQAck
@@ -709,6 +663,8 @@ MdcIRQTerm          pshs      cc,y
                     os9       F$IRQ
 MdcIRQTermDone      puls      cc,y
                     rts
+
+                    use       fm11mdcwait.asm
 
                     emod
 eom                 equ       *

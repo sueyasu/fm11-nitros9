@@ -36,7 +36,6 @@ LSN0Ptr             rmb       2
 ddtks               rmb       1
 ddfmt               rmb       1
 BootUnitBit         rmb       1
-readycnt            rmb       1
 size                equ       .
 
 name                fcs       /Boot/
@@ -164,19 +163,14 @@ SetupDMA2           tfr       x,d
                     sta       >FM11_DMA2_MODE
                     rts
 
-WaitResult          ldx       #$FFFF
-WR_Wait             lda       >FM11_MDC_STATUS
-                    bita      #MDCResultReady
-                    bne       WR_Ready
-                    leax      -1,x
-                    bne       WR_Wait
-                    orcc      #Carry
-                    ldb       #E$NotRdy
-                    rts
-WR_Ready            lda       >FM11_MDC_DATA
+WaitResult          pshs      x
+                    lbsr      FdcTimeStart
+                    lbsr      MdcReadResultByte
+                    bcs       WR_Timeout
                     pshs      a
                     ldb       #9
-WR_Drain            lda       >FM11_MDC_DATA
+WR_Drain            lbsr      MdcReadResultByte
+                    bcs       WR_DrainTimeout
                     decb
                     bne       WR_Drain
                     puls      a
@@ -184,38 +178,16 @@ WR_Drain            lda       >FM11_MDC_DATA
                     bne       WR_Error
                     clrb
                     andcc     #^Carry
-                    rts
+                    puls      x,pc
 WR_Error            orcc      #Carry
                     ldb       #E$Read
-                    rts
-
-
-* WaitReady - drain any stale MDC result, then wait (bounded) for the
-* command-ready status bit before issuing a new command.
-* Exit: C clear if ready; C set, B=E$NotRdy on timeout.  Clobbers A,B,X.
-WaitReady           lda       #64
-                    sta       readycnt,u
-WRdy_Outer          ldx       #$FFFF
-WRdy_Wait           lda       >FM11_MDC_STATUS
-                    bita      #MDCResultReady
-                    bne       WRdy_Drain
-                    bita      #MDCCommandReady
-                    bne       WRdy_OK
-                    leax      -1,x
-                    bne       WRdy_Wait
-                    dec       readycnt,u
-                    bne       WRdy_Outer
-                    orcc      #Carry
+                    puls      x,pc
+WR_DrainTimeout     leas      1,s
+WR_Timeout          orcc      #Carry
                     ldb       #E$NotRdy
-                    rts
-WRdy_Drain          ldb       #10
-WRdy_DrLoop         lda       >FM11_MDC_DATA
-                    decb
-                    bne       WRdy_DrLoop
-                    bra       WRdy_Wait
-WRdy_OK             clrb
-                    andcc     #^Carry
-                    rts
+                    puls      x,pc
+
+                    use       fm11mdcwait.asm
 Address             fdb       FM11_MDC_CMD
 
                     emod

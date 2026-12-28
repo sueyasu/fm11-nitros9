@@ -34,6 +34,16 @@ MDCDMA2Select       equ       $20
 
 start               orcc      #$50
                     lds       #$3F00
+* Timer 3: free-running external /8 deadline timebase (2400 Hz).
+                    lda       #1
+                    sta       >$FD39
+                    lda       #$80
+                    sta       >$FD38
+                    clr       >$FD39
+                    lda       #1
+                    sta       >$FD38
+                    ldd       #$FFFF
+                    std       >$FD3E
                     lda       >$FD23
                     coma
                     anda      #3
@@ -95,52 +105,83 @@ nextsec             lbsr      waitready
                     jmp       $EB02
 unitbit             fcb       0
 sector              fcb       2
-fail                bra       fail
+fail                clr       >FM11_DMA2_MODE
+fail_loop           bra       fail_loop
 
-waitresult          ldy       #$FFFF
-wrwait              lda       >FM11_MDC_STATUS
-                    bita      #MDCResultReady
-                    bne       wrready
-                    leay      -1,y
-                    bne       wrwait
-                    orcc      #Carry
-                    rts
-wrready             lda       >FM11_MDC_DATA
+waitresult          pshs      x
+                    lbsr      FdcTimeStart
+                    lbsr      MdcReadResultByte
+                    bcs       wrtimeout
                     pshs      a
-                    ldy       #9
-wrdrain             lda       >FM11_MDC_DATA
-                    leay      -1,y
+                    ldb       #9
+wrdrain             lbsr      MdcReadResultByte
+                    bcs       wrdraintimeout
+                    decb
                     bne       wrdrain
                     puls      a
                     bita      #MDCError
-                    bne       wrbad
+                    bne       wrtimeout
                     andcc     #^Carry
-                    rts
-wrbad               orcc      #Carry
-                    rts
+                    puls      x,pc
+wrdraintimeout      leas      1,s
+wrtimeout           orcc      #Carry
+                    puls      x,pc
 
-* waitready - drain any stale MDC result, then wait (bounded) for the
-* command-ready status bit before issuing a new command.
-waitready           ldb       #64
-                    stb       readycnt
-wrdyouter           ldy       #$FFFF
-wrdywait            lda       >FM11_MDC_STATUS
+* Preserve X (boot destination) across the shared-style ready wait.
+waitready           pshs      x
+                    lbsr      FdcTimeStart
+wrdywait            lbsr      FdcTimePending
+                    bcc       wrtimeout
+                    lda       >FM11_MDC_STATUS
                     bita      #MDCResultReady
                     bne       wrdydrain
                     bita      #MDCCommandReady
-                    bne       wrdyok
-                    leay      -1,y
-                    bne       wrdywait
-                    dec       readycnt
-                    bne       wrdyouter
-                    orcc      #Carry
-                    rts
-wrdydrain           ldb       #10
-wrdydrloop          lda       >FM11_MDC_DATA
-                    decb
-                    bne       wrdydrloop
+                    beq       wrdywait
+                    andcc     #^Carry
+                    puls      x,pc
+wrdydrain           bita      #1
+                    beq       wrdywait
+                    lda       >FM11_MDC_DATA
                     bra       wrdywait
-wrdyok              andcc     #^Carry
+
+MdcReadResultByte   lbsr      FdcTimePending
+                    bcc       MdcByteTimeout
+                    lda       >FM11_MDC_STATUS
+                    anda      #MDCResultReady+1
+                    cmpa      #MDCResultReady+1
+                    bne       MdcReadResultByte
+                    lda       >FM11_MDC_DATA
+                    andcc     #^Carry
                     rts
-readycnt            fcb       0
+MdcByteTimeout      orcc      #Carry
+                    rts
+
+********************************************************************
+* FM-11 MDC elapsed-time deadline, identical to the FDC timebase.
+* T3 is a free-running 16-bit down-counter at 19200/8 = 2400 Hz
+* (period 27.3 seconds). IPL and clock initialization program it.
+* No timer reprogramming per command; simultaneous callers keep
+* their own timestamp in X. Modular subtraction handles wrap.
+* Mask IRQ/FIRQ for the paired counter read: PTM has a shared LSB
+* buffer, also used by the system clock interrupt.
+********************************************************************
+FdcTimeStart        pshs      cc
+                    orcc      #$50
+                    ldx       >$FD3E
+                    puls      cc,pc
+
+* X = initial counter. Carry set while fewer than 36000 ticks
+* (15 seconds) have elapsed. Preserve D, X, Y, U.
+FdcTimePending      pshs      d
+                    pshs      cc
+                    orcc      #$50
+                    ldd       >$FD3E
+                    puls      cc
+                    pshs      d
+                    tfr       x,d
+                    subd      ,s++
+                    cmpd      #36000
+                    puls      d,pc
+
+
                     end
