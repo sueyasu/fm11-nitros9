@@ -53,7 +53,8 @@ struct Test {
     Six09Core cpu;
     std::map<std::string,unsigned> sym;
     unsigned installed=0, sleeps=0, sends=0, lastSignal=0;
-    bool rejectInstall=false;
+    bool rejectInstall=false, controlInterrupt=false;
+    unsigned controlSleeps=0;
     std::deque<int> sleepInput; // -1: unrelated wake; -2: TX ready; -3: signal; -4: sleep error; -5: RX+TX; >=0: RX byte
     unsigned md;
 
@@ -71,6 +72,8 @@ struct Test {
         bus.ram[proc+s("P$ID")]=7;
         bus.ram[statics+s("V.INTR")]=3;
         bus.ram[statics+s("V.QUIT")]=5;
+        bus.ram[statics+s("V.XON")]=0x11;
+        bus.ram[statics+s("V.XOFF")]=0x13;
         bus.word(path+s("PD.RGS"),regs);
         bus.ram[s("FM11_IRQ_SHADOW")]=bus.mask=0x30; // PTM + FDD
     }
@@ -108,9 +111,17 @@ struct Test {
                     assert(!(bus.mask&2));
                     ++sends; lastSignal=r.b; signal()=r.b;
                 } else if(service==s("F$Sleep")) {
+                    if(r.x!=0) {
+                        assert(r.x==s("ControlTicks") && v("V.CtrlBusy")==1 && !(bus.mask&2) && !(r.cc&0x50));
+                        assert((bus.uart.command()&8) || !bus.uart.dtr());
+                        ++controlSleeps;
+                        if(controlInterrupt) { r.cc|=1; r.b=s("E$PrcAbt"); }
+                        cpu.setRegisters(r);
+                        continue;
+                    }
                     const bool writer=v("V.TxWait")==7;
                     assert(r.x==0 && !(r.cc&0x50));
-                    assert(writer ? (bus.mask&2) : v("V.RxWait")==7);
+                    assert(writer ? ((bus.mask&2) || v("V.TxPaused")) : v("V.RxWait")==7);
                     ++sleeps;
                     do {
                         assert(!sleepInput.empty());
@@ -121,9 +132,10 @@ struct Test {
                         else {
                             if(input==-2 || input==-5)bus.txReady=true;
                             if(input==-5)bus.rx.push_back(0x96);
+                            if(input==-6) { bus.errors=0x08; bus.rx.push_back(0xff); }
                             if(input>=0)bus.rx.push_back(input);
                             assert(!(call("SerialIRQService",0,0x7800).cc&1));
-                            if(bus.txReady && writer)assert(!(bus.mask&2));
+                            if(bus.txReady && writer && signal())assert(!(bus.mask&2));
                         }
                     } while(!signal());
                     // Model pending wake consumption or a sleep queue wake.
@@ -221,6 +233,87 @@ struct Test {
         read(0xa6); ready(0);
         assert(bus.uart.mode()==0x4e);
     }
+    void readError(unsigned bits) {
+        auto r=call("Read");
+        assert((r.cc&1) && r.b==s("E$Read"));
+        assert(bus.ram[path+s("PD.ERR")]==bits && v("V.ERR")==0);
+    }
+    void testFlowAndModem() {
+        // Default remains transparent for XON/XOFF.
+        irq(0x11); irq(0x13); read(0x11); read(0x13);
+        bus.txReady=bus.txEmpty=true;
+        assert(!(setCom(0x020f).cc&1)); getCom(0x020f);
+        for(unsigned i=0;i<191;++i)irq(0x61);
+        assert(bus.uart.rts());
+        irq(0x61); assert(!bus.uart.rts());
+        // Error reset must not raise RTS while above high water.
+        bus.errors=0x28; irq(0xff); readError(3);
+        assert(!bus.uart.rts() && bus.uart.dtr());
+        for(unsigned i=0;i<63;++i)read(0x61);
+        assert(!bus.uart.rts());
+        read(0x61); assert(bus.uart.rts());
+        for(unsigned i=0;i<128;++i)read(0x61);
+        ready(0);
+        // XOFF prevents a spinning TX-ready interrupt while waiting.
+        assert(!(setCom(0x040f).cc&1));
+        irq(0x13); assert(v("V.TxPaused")==1 && !(bus.mask&2));
+        const auto oldTx=bus.tx.size();
+        sleepInput={0x11};
+        auto r=call("Write",0x44);
+        assert(!(r.cc&1) && bus.tx.size()==oldTx+1 && bus.tx.back()==0x44);
+        assert(!v("V.TxPaused") && !(bus.mask&2)); ready(0);
+        // Stop a writer, abort it without leaving TX gate on.
+        irq(0x13); sleepInput={3};
+        r=call("Write",0x45);
+        assert((r.cc&1) && r.b==s("S$Intrpt") && !(bus.mask&2));
+        signal()=0; irq(0x11); ready(0);
+        // RX software flow: outgoing XOFF exactly once, XON at low water.
+        bus.txReady=bus.txEmpty=true;
+        assert(!(setCom(0x080f).cc&1));
+        auto before=bus.tx.size();
+        for(unsigned i=0;i<192;++i)irq(0x62);
+        assert(bus.tx.size()==before+1 && bus.tx.back()==0x13);
+        assert(v("V.RxSent")==1 && !(bus.mask&2));
+        for(unsigned i=0;i<64;++i)read(0x62);
+        assert((bus.mask&2) && bus.tx.size()==before+1);
+        // A pending resume wins over payload TX and survives TX busy.
+        bus.txReady=true;
+        assert(!(call("SerialIRQService").cc&1) && bus.tx.back()==0x11);
+        assert(bus.tx.size()==before+2 && !v("V.RxSent") && !(bus.mask&2));
+        for(unsigned i=0;i<128;++i)read(0x62);
+        ready(0);
+        // Mode changes during an outstanding XOFF are rejected; disabling
+        // software flow with unchanged framing sends the matching XON.
+        bus.txReady=bus.txEmpty=true;
+        for(unsigned i=0;i<192;++i)irq(0x63);
+        assert(bus.tx.back()==0x13);
+        r=setCom(0x080e); assert((r.cc&1) && r.b==s("E$DevBsy"));
+        assert(!(setCom(0x000f).cc&1) && (bus.mask&2));
+        bus.txReady=true; assert(!(call("SerialIRQService").cc&1));
+        assert(bus.tx.back()==0x11 && !(bus.mask&2));
+        for(unsigned i=0;i<192;++i)read(0x63);
+        ready(0);
+        // Timed commands never run in the system process and restore
+        // command bits even when F$Sleep is interrupted.
+        bus.txReady=bus.txEmpty=true;
+        for(const char* action:{"SS.Break","SS.HngUp"}) {
+            auto n=bus.controlWrites.size();
+            r=call("SStt",s(action));
+            assert(!(r.cc&1) && bus.controlWrites.size()==n+2);
+            assert(bus.controlWrites[n]==(std::string(action)=="SS.Break"?0x2f:0x25));
+            assert(bus.uart.command()==0x27 && v("V.CtrlBusy")==0);
+            controlInterrupt=true;
+            r=call("SStt",s(action));
+            assert((r.cc&1) && r.b==s("E$PrcAbt") && bus.uart.command()==0x27);
+            controlInterrupt=false;
+        }
+        assert(controlSleeps==4);
+        bus.txEmpty=false;
+        r=call("SStt",s("SS.Break")); assert((r.cc&1) && r.b==s("E$DevBsy"));
+        bus.txReady=bus.txEmpty=true;
+        assert(bus.mask==0x34 && bus.ram[s("FM11_IRQ_SHADOW")]==0x34);
+        bus.tx.clear(); sleeps=sends=0;
+    }
     void run() {
         // First attach cannot truncate data from another attachment.
         bus.txEmpty=false;
@@ -234,6 +327,7 @@ struct Test {
         assert(!(call("Init").cc&1) && bus.mask==0x34 && installed==1);
         assert(bus.uart.mode()==0x4e && bus.uart.command()==0x27);
         testComSt();
+        testFlowAndModem();
         assert(call("SerialIRQService").cc&1); // TXRDY only, not ours
         // Clock reinitialization must not permanently disable reception.
         bus.ram[s("FM11_IRQ_SHADOW")]=bus.mask=0x10;
@@ -241,6 +335,7 @@ struct Test {
         for(unsigned i=0;i<256;++i)irq(i);
         ready(255); // full 256, saturated at byte-sized SS.Ready
         irq(0xaa);  // full: acknowledge then drop newest
+        readError(4);
         for(unsigned i=0;i<256;++i)read(i);
         ready(0);
         for(unsigned i=0;i<200;++i)irq(i);
@@ -251,7 +346,12 @@ struct Test {
         for(unsigned i=0;i<200;++i)read(255-i);
         ready(0);
         bus.errors=0x38; irq(0x80);
-        assert(bus.command==0x37 && bus.errors==0); ready(0);
+        assert(bus.command==0x37 && bus.errors==0);
+        auto er=call("GStt",s("SS.Ready")); assert((er.cc&1) && er.b==s("E$Read"));
+        readError(7); ready(0);
+        // An error alone wakes a blocked reader.
+        sleepInput={-6}; readError(1); ready(0);
+        sleeps=0; sends=0;
         sleepInput={-1,0x80}; // spurious wake, then actual receive
         r=call("Read");
         assert(!(r.cc&1) && r.a==0x80 && sleeps==2 && sends==1 && lastSignal==1);

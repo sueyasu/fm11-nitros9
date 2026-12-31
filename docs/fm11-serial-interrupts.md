@@ -1,9 +1,10 @@
-# FM-11 USART0 interrupt-driven receive, transmit and configuration (SERIAL-1/2/3)
+# FM-11 USART0 interrupt-driven receive, transmit and configuration (SERIAL-1/2/3/4)
 
 Level 1 and Level 2 use one fm11serial implementation
 (`level1/modules/fm11serialbody.asm`). The driver retains REL's existing
 8251A x16, 8N1 initialization as the default. SERIAL-3 implements
-SS.ComSt for asynchronous format changes. SERIAL-4 will extend error handling. The corrected external clock is
+SS.ComSt for asynchronous format changes. SERIAL-4 adds error reporting,
+optional flow control and explicit line control. The corrected external clock is
 provided by fm11-emulator SERIAL-0.
 
 ## Receive and IRQ ownership
@@ -19,10 +20,10 @@ provided by fm11-emulator SERIAL-0.
   and appends to a 256-byte circular buffer. Separate full and empty
   state permits using all 256 slots; indexes are unsigned.
   Overflow discards the newest byte, and bad incoming bytes are discarded
-  and error flags reset, retaining the pre-existing error policy.
+  and error flags reset. Errors are reported to SCF rather than silently lost.
 - Read and SS.Ready never consume UART registers. SS.Ready returns the
   number of buffered characters (255 if all 256 slots are occupied),
-  or E$NotRdy for empty.
+  or E$NotRdy for empty, unless an error is pending (see SERIAL-4).
 - With an empty FIFO, Read publishes the current process ID while
   interrupts are masked. It then enables IRQ/FIRQ and sleeps with
   F$Sleep(X=0). The IRQ clears the waiter and sends S$Wake. A signal
@@ -38,7 +39,8 @@ provided by fm11-emulator SERIAL-0.
   if its buffer is empty, Read returns E$NotRdy instead of spinning.
 - Term closes the RX and TX gates, clears both waiters and unregisters the
   poll entry before IOMAN frees the static storage. It leaves USART
-  mode unchanged. Reinitialization starts with an empty FIFO and restores
+  mode unchanged, releases RTS and attempts to release a software-stopped
+  peer when TXRDY permits. Reinitialization starts with an empty FIFO and restores
   8N1/x16 once TXEMPTY is asserted.
 
 ## Transmit (SERIAL-2)
@@ -51,8 +53,9 @@ provided by fm11-emulator SERIAL-0.
   a transmit FIFO. Every wake rechecks readiness and process signals.
 - The ISR closes the TX gate before clearing the waiter and sending
   S$Wake, preventing a continuous TXRDY interrupt when idle.
-  A ready source with no waiter is also disarmed. The sender alone
-  writes FD06. RX, PTM and FDD gates are preserved.
+  A ready source with no waiter or pending flow-control character is also
+  disarmed. Only the sender writes ordinary data to FD06; the IRQ may
+  transmit a pending XON/XOFF. RX, PTM and FDD gates are preserved.
 - When CTS inhibits transmission in the emulator, TXRDY is false;
   transmit resumes on the readiness interrupt, with no periodic polling.
   Interrupt/abort cancels a blocked write, closes the gate and returns
@@ -128,8 +131,56 @@ byte, and no sleeping reader/writer. E$DevBsy means retry after the device
 is quiet. No transmit or completed software-buffered receive bytes are
 discarded by SS.ComSt. Hardware RX in flight during a format transition
 may be lost; stop the remote sender before a change. Gate updates use
-the shared IRQ shadow and preserve PTM/FDD and other sources. SS.Break
-and SS.HngUp remain legacy no-ops pending SERIAL-4.
+the shared IRQ shadow and preserve PTM/FDD and other sources.
+
+## Error handling and flow control (SERIAL-4)
+
+- UART parity (PD.ERR bit 0), framing (bit 1), overrun and software
+  FIFO overflow (bit 2) are accumulated until the next Read. The next
+  Read returns E$Read and the detail bits once, before delivering any
+  remaining valid bytes. A pending error wakes a sleeping reader.
+  SS.Ready returns E$Read if the FIFO is empty and an error is pending,
+  without consuming it. UART ER resets only error latches, preserving
+  the current RTS, DTR, and BREAK outputs.
+- Flow control is opt-in using the low bits of the hexadecimal SCF
+  parity byte. Default par=00 remains transparent to XON/XOFF.
+
+| par flag | Meaning |
+| --- | --- |
+| 02 | Receive flow control via RTS |
+| 04 | Honor received XON/XOFF when transmitting |
+| 08 | Send XON/XOFF to throttle incoming data |
+
+Flags may be combined with each other and with the parity mode
+(00/20/60). For example, `tmode par=02` enables RTS receive flow,
+`tmode par=0C` enables software flow in both directions,
+`tmode par=0E` enables both mechanisms, and `tmode par=00` disables
+them. Physical RTS/CTS requires the matching wiring, remote terminal
+settings and emulator flow_control=rtscts for CTS gating.
+The descriptor's nonzero, distinct XON/XOFF characters are used.
+At 192 buffered bytes RTS drops and/or XOFF is scheduled; at 128
+or fewer bytes RTS rises and/or XON is scheduled. A peer ignoring
+flow control may still cause overflow. A stopped TX does not leave
+TXRDY IRQ continuously enabled. The control byte has priority over
+normal output, including during a software pause. A flow-only option
+change does not reset the USART. Framing changes while a software
+stop is outstanding return E$DevBsy.
+
+SS.Break asserts the 8251A BREAK command and SS.HngUp drops DTR for
+TkPerSec/2+1 ticks (nominally half a second at 50 Hz), then restores the output
+even on a sleep error. Both are rejected when TX is busy, a process
+is waiting, or the Level 2 system process would have to sleep.
+SS.ComSt reports current DSR; the 8251A does not expose DCD as a
+separate guest status bit. DCD-loss process termination and DSR flow
+control are not supported. Term disables IRQ gates and unregisters
+the poll entry; it never waits for a blocked peer (XON is best effort).
+No keyboard escape-sequence translation is introduced.
+
+Linux physical TTY error markers cannot reliably distinguish parity
+from framing errors or report host-side overruns; emulated UART
+overruns and OS FIFO overflow remain independently detectable.
+Physical BREAK/DTR depend on the adapter and wire. The virtual
+TXEMPTY does not prove the host UART's physical send queue is empty.
 
 ## Regression test
 
@@ -152,6 +203,9 @@ control-character and external cancellation, sleep errors, stale TX gate
 and gate cleanup on Term. SERIAL-3 covers all 24 supported formats,
 eight external clock settings, SS.ComSt round-trip, legacy descriptor,
 no-op updates, invalid requests, busy transitions and FIFO/IRQ mask preservation.
+SERIAL-4 tests error detail and wakeup, overflow, RTS hysteresis,
+XON/XOFF in both directions, binary transparency by default, busy format
+changes, command preservation, BREAK and DTR hangup including signals.
 
 The mock scheduler test is not a substitute for booting the complete
 kernel. Build and test 2D and 2HD for both levels and CPU variants:

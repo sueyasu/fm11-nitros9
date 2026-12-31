@@ -3,6 +3,7 @@
 * SERIAL-1: receive IRQ, 256-byte FIFO and signal-driven Read.
 * SERIAL-2: TXRDY IRQ while a writer waits; no transmit FIFO.
 * SERIAL-3: SS.ComSt for asynchronous framing and DIP clock divider.
+* SERIAL-4: receive error reporting, optional flow control, modem commands.
 ********************************************************************
 
                     org       0
@@ -16,6 +17,20 @@ StatTxEmpty         equ       $04
 StatDSR             equ       $80
 StatRxErr           equ       $38                   PE|OE|FE
 CmdEnable           equ       $37
+CmdNormal           equ       $27        TXE, DTR, RXE, RTS
+CmdER               equ       $10
+CmdRTS              equ       $20
+CmdDTR              equ       $02
+CmdBreak            equ       $08
+FlowRTS             equ       $02        PD.PAR hardware receive backpressure
+FlowTxSW            equ       $04        honor incoming XON/XOFF
+FlowRxSW            equ       $08        generate outgoing XON/XOFF
+FlowHigh            equ       192
+FlowLow             equ       128
+ErrParity           equ       $01        standard SCF PD.ERR layout
+ErrFrame            equ       $02
+ErrOverflow         equ       $04        UART overrun or software FIFO full
+ControlTicks        equ       TkPerSec/2+1
 ModeDefault         equ       $4E       8N1, x16
 ComDefault          equ       PARNONE*256+WORD8+STOP1+FM11_BAUD_DIP16
 
@@ -28,6 +43,14 @@ V.RxRegistered      rmb       1
 V.TxWait            rmb       1
 V.ComType           rmb       1          PD.PAR
 V.ComBaud           rmb       1          PD.BAU (adjacent)
+V.Command           rmb       1          write-only command shadow (no ER)
+V.RxStop            rmb       1          hysteresis: buffer high
+V.RxWant            rmb       1          desired software flow stop
+V.RxSent            rmb       1          XOFF actually sent
+V.StopChar          rmb       1          pending XOFF value
+V.ResumeChar        rmb       1          matching XON value
+V.TxPaused          rmb       1          received software XOFF
+V.CtrlBusy          rmb       1          timed break/hangup active
 V.RxFIFO            rmb       256
 MemSize             equ       .
 
@@ -57,6 +80,14 @@ Init                pshs      cc,y
                     clr       V.RxWait,u
                     clr       V.RxRegistered,u
                     clr       V.TxWait,u
+                    clr       V.ERR,u
+                    clr       V.RxStop,u
+                    clr       V.RxWant,u
+                    clr       V.RxSent,u
+                    clr       V.StopChar,u
+                    clr       V.ResumeChar,u
+                    clr       V.TxPaused,u
+                    clr       V.CtrlBusy,u
 * A previous attachment may have left a different mode or a last
 * character in flight. Never reset a nonempty transmitter.
                     ldx       V.PORT,u
@@ -100,6 +131,23 @@ Term                pshs      cc,y
                     orcc      #IntMasks
                     tst       V.RxRegistered,u
                     beq       TermDone
+* IOMAN frees statics even if Term returns an error. Do not leave
+* a live gate or issue a blocking sleep from final detach.
+                    ldx       V.PORT,u
+                    tst       V.RxSent,u
+                    beq       TermRestore
+                    ldb       StatReg,x
+                    bitb      #StatTxRdy
+                    beq       TermRestore
+                    lda       V.ResumeChar,u
+                    sta       DataReg,x
+TermRestore         lda       #CmdNormal
+                    sta       V.Command,u
+                    sta       CtrlReg,x
+                    clr       V.RxWant,u
+                    clr       V.RxSent,u
+                    clr       V.TxPaused,u
+                    clr       V.CtrlBusy,u
                     lda       >FM11_IRQ_SHADOW
                     anda      #^(FM11_IRQ_RX+FM11_IRQ_TX)
                     sta       >FM11_IRQ_SHADOW
@@ -115,7 +163,7 @@ Term                pshs      cc,y
 TermDone            puls      cc,y
                     clrb
                     rts
-TermError           lbsr      RxEnable
+TermError           clr       V.RxRegistered,u
                     puls      cc,y
                     orcc      #Carry
                     rts
@@ -133,6 +181,9 @@ ReadCheck           orcc      #IntMasks
                     ldb       P$Signal,x
                     cmpb      #S$Wake
                     bhi       ReadError
+                    ldb       V.ERR,u
+                    stb       PD.ERR,y
+                    bne       ReadRxError
                     ldb       V.RxHead,u
                     cmpb      V.RxTail,u
                     bne       ReadReady
@@ -159,9 +210,13 @@ ReadReady           leax      V.RxFIFO,u
                     lda       ,x
                     inc       V.RxHead,u
                     clr       V.RxFull,u
+                    lbsr      RxFlowUpdate
                     puls      cc
                     clrb
                     rts
+ReadRxError         clr       V.ERR,u
+                    ldb       #E$Read
+                    bra       ReadError
 ReadNotReady        ldb       #E$NotRdy
                     bra       ReadError
 ReadAbort           ldb       #E$PrcAbt
@@ -194,13 +249,13 @@ SerialIRQOther      puls      cc
 * Retain the previous policy of discarding corrupt received bytes.
 RxIRQService        lda       >FM11_IRQ_SHADOW
                     bita      #FM11_IRQ_RX
-                    beq       RxIRQOther
+                    lbeq      RxIRQOther
                     ldx       V.PORT,u
                     ldb       StatReg,x
                     bitb      #StatRxRdy
-                    beq       RxIRQOther
+                    lbeq      RxIRQOther
                     bitb      #StatRxErr
-                    bne       RxIRQBad
+                    lbne      RxIRQBad
                     lda       DataReg,x
 * SCF supplies the interrupt/abort characters from the active path.
 * A sleeping reader or writer receives the configured signal, not a stray
@@ -209,26 +264,49 @@ RxIRQService        lda       >FM11_IRQ_SHADOW
                     tst       V.RxWait,u
                     bne       RxIRQControl
                     tst       V.TxWait,u
-                    beq       RxIRQQueue
+                    beq       RxIRQFlow
 RxIRQControl        tsta
-                    beq       RxIRQQueue
+                    beq       RxIRQFlow
                     cmpa      V.INTR,u
                     beq       RxIRQIntr
                     cmpa      V.QUIT,u
-                    bne       RxIRQQueue
+                    bne       RxIRQFlow
                     ldb       #S$Abort
                     bra       RxIRQControlSignal
 RxIRQIntr           ldb       #S$Intrpt
 RxIRQControlSignal  tst       V.RxWait,u
-                    bne       RxIRQSignal
+                    lbne      RxIRQSignal
                     lda       V.TxWait,u
                     pshs      a
                     lbsr      TxDisarm
                     puls      a
                     os9       F$Send
-                    bra       RxIRQAck
+                    lbra      RxIRQAck
+* Software flow control is opt-in; default paths remain byte transparent.
+RxIRQFlow           tsta
+                    beq       RxIRQQueue
+                    ldb       V.ComType,u
+                    bitb      #FlowTxSW
+                    beq       RxIRQQueue
+                    ldb       V.XON,u
+                    beq       RxIRQQueue
+                    cmpb      V.XOFF,u
+                    beq       RxIRQQueue
+                    tst       V.XOFF,u
+                    beq       RxIRQQueue
+                    cmpa      V.XON,u
+                    beq       RxIRQResume
+                    cmpa      V.XOFF,u
+                    bne       RxIRQQueue
+                    lda       #1
+                    sta       V.TxPaused,u
+                    lbsr      TxUpdateGate
+                    lbra      RxIRQAck
+RxIRQResume         clr       V.TxPaused,u
+                    lbsr      TxUpdateGate
+                    lbra      RxIRQAck
 RxIRQQueue          tst       V.RxFull,u
-                    bne       RxIRQAck
+                    bne       RxIRQOverflow
                     ldb       V.RxTail,u
                     leax      V.RxFIFO,u
                     abx                            B is UNSIGNED (0..255)
@@ -236,17 +314,37 @@ RxIRQQueue          tst       V.RxFull,u
                     incb
                     stb       V.RxTail,u
                     cmpb      V.RxHead,u
-                    bne       RxIRQWake
+                    bne       RxIRQFlowCount
                     inc       V.RxFull,u
+RxIRQFlowCount      lbsr      RxFlowUpdate
+                    bra       RxIRQWake
+RxIRQOverflow       lda       V.ERR,u
+                    ora       #ErrOverflow
+                    sta       V.ERR,u
+                    lbsr      RxFlowUpdate
 RxIRQWake           ldb       #S$Wake
 RxIRQSignal         lda       V.RxWait,u
-                    beq       RxIRQAck
+                    lbeq      RxIRQAck
                     clr       V.RxWait,u
                     os9       F$Send
-                    bra       RxIRQAck
-RxIRQBad            lda       DataReg,x
-                    lda       #CmdEnable
+                    lbra      RxIRQAck
+RxIRQBad            lda       DataReg,x          acknowledge corrupt byte
+                    clra
+                    bitb      #$08
+                    beq       RxIRQNoPE
+                    ora       #ErrParity
+RxIRQNoPE           bitb      #$10
+                    beq       RxIRQNoOE
+                    ora       #ErrOverflow
+RxIRQNoOE           bitb      #$20
+                    beq       RxIRQNoFE
+                    ora       #ErrFrame
+RxIRQNoFE           ora       V.ERR,u
+                    sta       V.ERR,u
+                    lda       V.Command,u
+                    ora       #CmdER             do not undo RTS/DTR/BREAK
                     sta       CtrlReg,x
+                    bra       RxIRQWake
 RxIRQAck            clrb
                     rts
 RxIRQOther          orcc      #Carry
@@ -258,11 +356,22 @@ RxIRQOther          orcc      #Carry
 * All gate helpers run under IntMasks and preserve the other gates.
 ********************************************************************
 TxEnable            lda       >FM11_IRQ_SHADOW
+                    bita      #FM11_IRQ_TX
+                    bne       TxEnableDone
                     ora       #FM11_IRQ_TX
                     sta       >FM11_IRQ_SHADOW
                     sta       >FM11_IRQEN
-                    rts
+TxEnableDone        rts
 TxDisarm            clr       V.TxWait,u
+TxUpdateGate        tst       V.CtrlBusy,u
+                    bne       TxDisable
+                    lda       V.RxWant,u
+                    cmpa      V.RxSent,u
+                    bne       TxEnable
+                    tst       V.TxPaused,u
+                    bne       TxDisable
+                    tst       V.TxWait,u
+                    bne       TxEnable
 TxDisable           lda       >FM11_IRQ_SHADOW
                     bita      #FM11_IRQ_TX
                     beq       TxDisableDone
@@ -278,6 +387,13 @@ TxIRQService        lda       >FM11_IRQ_SHADOW
                     ldb       StatReg,x
                     bitb      #StatTxRdy
                     beq       TxIRQOther
+                    tst       V.CtrlBusy,u
+                    bne       TxIRQNoWriter
+                    lda       V.RxWant,u
+                    cmpa      V.RxSent,u
+                    bne       TxIRQFlow
+                    tst       V.TxPaused,u
+                    bne       TxIRQNoWriter
                     bsr       TxDisable
                     lda       V.TxWait,u
                     clr       V.TxWait,u
@@ -285,6 +401,17 @@ TxIRQService        lda       >FM11_IRQ_SHADOW
                     beq       TxIRQAck
                     ldb       #S$Wake
                     os9       F$Send
+                    bra       TxIRQAck
+TxIRQFlow           sta       V.RxSent,u
+                    tsta
+                    beq       TxIRQXON
+                    lda       V.StopChar,u
+                    bra       TxIRQSendFlow
+TxIRQXON            lda       V.ResumeChar,u
+TxIRQSendFlow       sta       DataReg,x
+                    lbsr      TxUpdateGate
+                    bra       TxIRQAck
+TxIRQNoWriter       bsr       TxDisable
 TxIRQAck            clrb
                     rts
 TxIRQOther          orcc      #Carry
@@ -303,11 +430,18 @@ WriteCheck          orcc      #IntMasks
                     ldb       P$Signal,x
                     cmpb      #S$Wake
                     bhi       WriteError
+                    tst       V.CtrlBusy,u
+                    bne       WriteWait
+                    tst       V.TxPaused,u
+                    bne       WriteWait
+                    lda       V.RxWant,u
+                    cmpa      V.RxSent,u
+                    bne       WriteWait
                     ldx       V.PORT,u
                     ldb       StatReg,x
                     bitb      #StatTxRdy
                     bne       WriteReady
-                    ldx       >D.Proc
+WriteWait           ldx       >D.Proc
                   IFGT      Level-1
                     cmpx      >D.SysPrc
                     beq       WriteNotReady
@@ -315,7 +449,7 @@ WriteCheck          orcc      #IntMasks
                     lda       P$ID,x
                     beq       WriteNotReady
                     sta       V.TxWait,u
-                    lbsr      TxEnable
+                    lbsr      TxUpdateGate
                     ldx       #0
                     andcc     #^IntMasks
                     os9       F$Sleep
@@ -336,6 +470,74 @@ WriteError          lbsr      TxDisarm
                     puls      cc,a
                     orcc      #Carry
                     rts
+
+********************************************************************
+* Receive flow control. High/low watermarks give 64 bytes of headroom
+* and avoid RTS/XON/XOFF chatter. RX IRQ remains enabled at all times.
+* RTS and XON/XOFF are independent opt-in policies.
+* Caller holds IntMasks. Preserve A/B/X (read byte may be in A).
+********************************************************************
+RxFlowUpdate        pshs      d,x
+                    lda       V.ComType,u
+                    bita      #FlowRTS+FlowRxSW
+                    bne       RxFlowCount
+                    tst       V.RxSent,u
+                    bne       RxFlowCount
+                    tst       V.RxWant,u
+                    bne       RxFlowCount
+                    lda       V.Command,u
+                    bita      #CmdRTS
+                    beq       RxFlowCount
+                    clr       V.RxStop,u
+                    bra       RxFlowGate
+RxFlowCount         tst       V.RxFull,u
+                    bne       RxFlowHigh
+                    ldb       V.RxTail,u
+                    subb      V.RxHead,u
+                    cmpb      #FlowHigh
+                    bhs       RxFlowHigh
+                    cmpb      #FlowLow
+                    bhi       RxFlowRTS
+                    clr       V.RxStop,u
+                    bra       RxFlowRTS
+RxFlowHigh          lda       #1
+                    sta       V.RxStop,u
+RxFlowRTS           lda       V.Command,u
+                    ldb       V.ComType,u
+                    bitb      #FlowRTS
+                    beq       RxFlowAssert
+                    tst       V.RxStop,u
+                    beq       RxFlowAssert
+                    anda      #^CmdRTS
+                    bra       RxFlowCmd
+RxFlowAssert        ora       #CmdRTS
+RxFlowCmd           cmpa      V.Command,u
+                    beq       RxFlowSoft
+                    sta       V.Command,u
+                    ldx       V.PORT,u
+                    sta       CtrlReg,x
+RxFlowSoft          clr       V.RxWant,u
+                    ldb       V.ComType,u
+                    bitb      #FlowRxSW
+                    beq       RxFlowGate
+                    tst       V.RxStop,u
+                    beq       RxFlowGate
+* Keep the exact matching XON once XOFF has actually gone out, even
+* if SCF path options are subsequently modified.
+                    tst       V.RxSent,u
+                    bne       RxFlowWant
+                    lda       V.XOFF,u
+                    beq       RxFlowGate
+                    ldb       V.XON,u
+                    beq       RxFlowGate
+                    cmpa      V.XON,u
+                    beq       RxFlowGate
+                    sta       V.StopChar,u
+                    stb       V.ResumeChar,u
+RxFlowWant          lda       #1
+                    sta       V.RxWant,u
+RxFlowGate          lbsr      TxUpdateGate
+                    puls      d,x,pc
 
 ********************************************************************
 * GetStat
@@ -361,12 +563,19 @@ GSReady             pshs      cc
                     subb      V.RxHead,u
                     bne       GSHaveCount
                     tst       V.RxFull,u
-                    beq       GSNotReady
+                    beq       GSNoData
                     ldb       #255
 GSHaveCount         ldx       PD.RGS,y
                     stb       R$B,x
                     puls      cc
                     bra       GSOk
+GSNoData            ldb       V.ERR,u
+                    beq       GSNotReady
+                    stb       PD.ERR,y
+                    puls      cc
+                    ldb       #E$Read
+                    orcc      #Carry
+                    rts
 GSNotReady          puls      cc
                     ldb       #E$NotRdy
                     orcc      #Carry
@@ -415,9 +624,9 @@ SStt                cmpa      #SS.Open
                     cmpa      #SS.ComSt
                     beq       SSSetCom
                     cmpa      #SS.HngUp
-                    beq       SSOk
+                    lbeq      SSHangUp
                     cmpa      #SS.Break
-                    beq       SSOk
+                    lbeq      SSBreak
                     ldb       #E$UnkSvc
                     orcc      #Carry
                     rts
@@ -438,22 +647,25 @@ SSSetCom            pshs      cc
                     ldx       PD.RGS,y
                     ldd       R$Y,x
                     cmpd      V.ComType,u
-                    beq       SSComOK              SS.Opt may be unrelated
+                    lbeq      SSComOK              SS.Opt may be unrelated
                     pshs      d                    keep requested format
-* Only none, odd, even parity. Mark/space and handshake bits unsupported.
+* Allow standard RTS, TX SW, RX SW flags; no DCD-kill/DSR flow.
+                    bita      #$11
+                    lbne      SSComBad
+                    anda      #PARMASK
                     cmpa      #PARNONE
                     beq       SSComNone
                     cmpa      #PARODD
                     beq       SSComOdd
                     cmpa      #PAREVEN
-                    bne       SSComBad
+                    lbne      SSComBad
                     lda       #$30
                     bra       SSComSize
 SSComOdd            lda       #$10
                     bra       SSComSize
 SSComNone           clra
 SSComSize           bitb      #$C0
-                    bne       SSComBad
+                    lbne      SSComBad
                     bitb      #WORD7
                     bne       SSComSeven
                     ora       #$0C                 8 bits
@@ -468,7 +680,7 @@ SSComDiv            andb      #$0F
                     cmpb      #FM11_BAUD_DIP16
                     beq       SSCom16
                     cmpb      #FM11_BAUD_DIP64
-                    bne       SSComBad
+                    lbne      SSComBad
                     ora       #3
                     bra       SSComCheck
 SSCom16             ora       #2
@@ -476,9 +688,24 @@ SSCom16             ora       #2
 * Never truncate a transmission or reset an unread UART byte. Unlike
 * TXRDY, TXEMPTY has no interrupt, so reject busy reconfiguration
 * without spinning or sleeping. Buffered RX bytes remain intact.
-SSComCheck          tst       V.TxWait,u
+SSComCheck          tst       V.CtrlBusy,u
+                    bne       SSComBusy
+                    tst       V.TxWait,u
                     bne       SSComBusy
                     tst       V.RxWait,u
+                    bne       SSComBusy
+                    pshs      a                  retain new mode
+                    lda       V.ComType,u
+                    eora      1,s                requested parity/flags
+                    anda      #PARMASK
+                    bne       SSComFraming
+                    ldb       V.ComBaud,u
+                    cmpb      2,s
+                    beq       SSComFlowOnly
+SSComFraming        puls      a
+                    tst       V.RxSent,u
+                    bne       SSComBusy
+                    tst       V.RxWant,u
                     bne       SSComBusy
                     ldx       V.PORT,u
                     ldb       StatReg,x
@@ -486,8 +713,14 @@ SSComCheck          tst       V.TxWait,u
                     cmpb      #StatTxEmpty
                     bne       SSComBusy
                     lbsr      ProgramMode
-                    puls      d
+                    bra       SSComStore
+SSComFlowOnly       leas      1,s
+SSComStore          puls      d
                     std       V.ComType,u
+                    bita      #FlowTxSW
+                    bne       SSComFlowUpdate
+                    clr       V.TxPaused,u
+SSComFlowUpdate     lbsr      RxFlowUpdate
 SSComOK             puls      cc
                     clrb
                     rts
@@ -518,12 +751,81 @@ ProgramMode         pshs      a
                     sta       CtrlReg,x
                     lda       1,s
                     sta       CtrlReg,x
-                    lda       #CmdEnable
+                    lda       #CmdNormal
+                    sta       V.Command,u
+                    ora       #CmdER
                     sta       CtrlReg,x
                     puls      a
                     sta       >FM11_IRQ_SHADOW
                     sta       >FM11_IRQEN
                     puls      a,pc
+
+* Timed operations are explicit control requests, not normal I/O waits.
+* Do not truncate a character; reject if busy or called by system process.
+* Always restore the command on a signal/error. RX IRQ stays active.
+SSBreak             lda       #CmdBreak
+                    bra       SSControl
+SSHangUp            lda       #CmdDTR
+SSControl           pshs      cc,a
+                    orcc      #IntMasks
+                    tst       V.CtrlBusy,u
+                    bne       SSCtrlBusy
+                    tst       V.TxWait,u
+                    bne       SSCtrlBusy
+                    tst       V.RxWait,u
+                    bne       SSCtrlBusy
+                    ldx       >D.Proc
+                  IFGT      Level-1
+                    cmpx      >D.SysPrc
+                    beq       SSCtrlBusy
+                  ENDC
+                    lda       P$ID,x
+                    beq       SSCtrlBusy
+                    ldx       V.PORT,u
+                    ldb       StatReg,x
+                    bitb      #StatTxEmpty
+                    beq       SSCtrlBusy
+                    inc       V.CtrlBusy,u
+                    lbsr      TxUpdateGate
+                    lda       V.Command,u
+                    ldb       1,s
+                    cmpb      #CmdBreak
+                    beq       SSCtrlBreak
+                    anda      #^CmdDTR
+                    bra       SSCtrlStart
+SSCtrlBreak         ora       #CmdBreak
+SSCtrlStart         sta       V.Command,u
+                    sta       CtrlReg,x
+                    ldx       #ControlTicks
+                    andcc     #^IntMasks
+                    os9       F$Sleep
+                    orcc      #IntMasks
+                    pshs      cc,b
+                    ldx       V.PORT,u
+                    lda       V.Command,u
+                    ldb       3,s
+                    cmpb      #CmdBreak
+                    beq       SSCtrlEndBreak
+                    ora       #CmdDTR
+                    bra       SSCtrlEnd
+SSCtrlEndBreak      anda      #^CmdBreak
+SSCtrlEnd           sta       V.Command,u
+                    sta       CtrlReg,x
+                    clr       V.CtrlBusy,u
+                    lbsr      TxUpdateGate
+                    puls      cc,b
+                    bcs       SSCtrlError
+                    ldx       >D.Proc
+                    ldb       P$Signal,x
+                    cmpb      #S$Wake
+                    bhi       SSCtrlError
+                    puls      cc,a
+                    clrb
+                    rts
+SSCtrlBusy          ldb       #E$DevBsy
+SSCtrlError         puls      cc,a
+                    orcc      #Carry
+                    rts
 
                     emod
 ModSize             equ       *
