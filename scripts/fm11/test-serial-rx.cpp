@@ -17,11 +17,12 @@ using namespace fm11;
 
 struct Bus : Six09Bus {
     std::array<uint8_t,65536> ram{};
-    std::deque<uint8_t> rx;
+    std::deque<uint8_t> rx, tx;
+    bool txReady=true;
     uint8_t errors=0, mask=0, command=0;
     unsigned reads=0;
     uint8_t read(uint16_t a) override {
-        if(a==0xfd07) return 1|(rx.empty()?0:2)|errors;
+        if(a==0xfd07) return (txReady?1:0)|(rx.empty()?0:2)|errors;
         if(a==0xfd06) {
             assert(!rx.empty());
             auto v=rx.front(); rx.pop_front(); ++reads; return v;
@@ -30,6 +31,7 @@ struct Bus : Six09Bus {
     }
     void write(uint16_t a,uint8_t v) override {
         if(a==0xfd02) mask=v;
+        else if(a==0xfd06) { assert(txReady); tx.push_back(v); txReady=false; }
         else if(a==0xfd07) { command=v; if(v&0x10)errors=0; }
         else ram[a]=v;
     }
@@ -44,7 +46,7 @@ struct Test {
     std::map<std::string,unsigned> sym;
     unsigned installed=0, sleeps=0, sends=0, lastSignal=0;
     bool rejectInstall=false;
-    std::deque<int> sleepInput; // -1: unrelated wake; other values: RX bytes
+    std::deque<int> sleepInput; // -1: unrelated wake; -2: TX ready; -3: signal; -4: sleep error; -5: RX+TX; >=0: RX byte
     unsigned md;
 
     Test(const char* bin,const char* symbols,bool native)
@@ -84,28 +86,39 @@ struct Test {
                 r.pc+=3; r.cc&=~1;
                 if(service==s("F$IRQ")) {
                     if(r.x) {
-                        assert(r.d()==0xfd03 && r.y==base+s("RxIRQService"));
+                        assert(r.d()==0xfd03 && r.y==base+s("SerialIRQService"));
                         assert(bus.ram[r.x]==0 && bus.ram[r.x+1]==0x80);
-                        assert((bus.mask&4)==0);
+                        assert((bus.mask&6)==0);
                         if(rejectInstall) { r.cc|=1; r.b=s("E$Poll"); }
                         else ++installed;
                     } else {
-                        assert(installed==1 && (bus.mask&4)==0);
+                        assert(installed==1 && (bus.mask&6)==0);
                         --installed;
                     }
                 } else if(service==s("F$Send")) {
-                    assert(r.a==7 && v("V.RxWait")==0);
+                    assert(r.a==7 && v("V.RxWait")==0 && v("V.TxWait")==0);
+                    assert(!(bus.mask&2));
                     ++sends; lastSignal=r.b; signal()=r.b;
                 } else if(service==s("F$Sleep")) {
-                    assert(r.x==0 && !(r.cc&0x50) && v("V.RxWait")==7);
+                    const bool writer=v("V.TxWait")==7;
+                    assert(r.x==0 && !(r.cc&0x50));
+                    assert(writer ? (bus.mask&2) : v("V.RxWait")==7);
                     ++sleeps;
-                    assert(!sleepInput.empty());
-                    const auto input=sleepInput.front(); sleepInput.pop_front();
-                    if(input<0)signal()=1;
-                    else { bus.rx.push_back(input); assert(!(call("RxIRQService",0,0x7800).cc&1)); }
-                    // Model OS-9's pre-sleep pending wake consumption (or
-                    // an IRQ arriving after enqueue on the sleep queue).
-                    assert(signal()!=0);
+                    do {
+                        assert(!sleepInput.empty());
+                        const auto input=sleepInput.front(); sleepInput.pop_front();
+                        if(input==-1)signal()=1;
+                        else if(input==-3)signal()=s("S$Intrpt");
+                        else if(input==-4) { r.cc|=1; r.b=s("E$PrcAbt"); break; }
+                        else {
+                            if(input==-2 || input==-5)bus.txReady=true;
+                            if(input==-5)bus.rx.push_back(0x96);
+                            if(input>=0)bus.rx.push_back(input);
+                            assert(!(call("SerialIRQService",0,0x7800).cc&1));
+                            if(bus.txReady && writer)assert(!(bus.mask&2));
+                        }
+                    } while(!signal());
+                    // Model pending wake consumption or a sleep queue wake.
                     if(signal()==1)signal()=0;
                 } else throw std::runtime_error("unexpected OS-9 service");
                 cpu.setRegisters(r);
@@ -118,7 +131,7 @@ struct Test {
     }
     void irq(uint8_t byte) {
         bus.rx.push_back(byte);
-        assert(!(call("RxIRQService").cc&1) && bus.rx.empty());
+        assert(!(call("SerialIRQService").cc&1) && bus.rx.empty());
     }
     void ready(unsigned count) {
         auto r=call("GStt",s("SS.Ready"));
@@ -136,7 +149,7 @@ struct Test {
         assert((r.cc&1) && r.b==s("E$Poll") && bus.mask==0x30 && installed==0);
         rejectInstall=false;
         assert(!(call("Init").cc&1) && bus.mask==0x34 && installed==1);
-        assert(call("RxIRQService").cc&1); // TXRDY only, not ours
+        assert(call("SerialIRQService").cc&1); // TXRDY only, not ours
         // Clock reinitialization must not permanently disable reception.
         bus.ram[s("FM11_IRQ_SHADOW")]=bus.mask=0x10;
         ready(0); assert(bus.mask==0x14);
@@ -170,13 +183,48 @@ struct Test {
         assert((r.cc&1) && r.b==s("S$Intrpt") && sleeps==before);
         signal()=0;
         irq(3); read(3); // control byte with no waiting reader is data
+        // Immediate write: no sleep and TXRDY gate remains closed.
+        auto oldSleeps=sleeps;
+        auto oldSends=sends;
+        r=call("Write",0xa5);
+        assert(!(r.cc&1) && r.a==0xa5 && bus.tx.back()==0xa5);
+        assert(sleeps==oldSleeps && sends==oldSends && bus.mask==0x14);
+        // Busy / CTS held: RX continues while a writer sleeps. Unrelated
+        // wake must not transmit until TXRDY. Both sources may assert at once.
+        sleepInput={-1,0x95,-5};
+        r=call("Write",0x5a);
+        assert(!(r.cc&1) && bus.tx.size()==2 && bus.tx.back()==0x5a);
+        assert(sleeps==oldSleeps+2 && sends==oldSends+1);
+        assert(bus.mask==0x14 && v("V.TxWait")==0);
+        read(0x95); read(0x96); ready(0);
+        // TX-only readiness must wake the writer without RX activity.
+        sleepInput={-2}; r=call("Write",0x42);
+        assert(!(r.cc&1) && bus.tx.size()==3 && bus.tx.back()==0x42 && bus.mask==0x14);
+        for(int event:{3,5,-3,-4}) {
+            sleepInput={event}; r=call("Write",0x77);
+            assert((r.cc&1) && r.b==(event==5?s("S$Abort"):event==-4?s("E$PrcAbt"):s("S$Intrpt")));
+            assert(bus.tx.size()==3 && bus.mask==0x14 && v("V.TxWait")==0);
+            signal()=0; ready(0);
+        }
+        // A stale enabled TX source without a waiter must be closed, not
+        // repeatedly claimed. A disabled source must not be claimed at all.
+        bus.txReady=true;
+        bus.ram[s("FM11_IRQ_SHADOW")]=bus.mask=0x16;
+        oldSends=sends;
+        assert(!(call("SerialIRQService").cc&1) && bus.mask==0x14);
+        assert(sends==oldSends && (call("SerialIRQService").cc&1));
+        bus.txReady=false;
         if(s("Level")==2) {
             bus.word(s("D.SysPrc"),proc);
             r=call("Read"); assert((r.cc&1) && r.b==s("E$NotRdy"));
+            r=call("Write",0x77); assert((r.cc&1) && r.b==s("E$NotRdy") && bus.mask==0x14);
+            bus.word(s("D.SysPrc"),0);
         }
-        assert(!(call("Term").cc&1) && !installed && bus.mask==0x10);
+        bus.ram[s("FM11_IRQ_SHADOW")]=bus.mask=0x16;
+        v("V.TxWait")=7;
+        assert(!(call("Term").cc&1) && !installed && bus.mask==0x10 && v("V.TxWait")==0);
         bus.rx.push_back(0x12);
-        assert(call("RxIRQService").cc&1 && bus.rx.size()==1);
+        assert(call("SerialIRQService").cc&1 && bus.rx.size()==1);
         bus.rx.clear();
         assert(!(call("Init").cc&1) && installed==1);
         ready(0);

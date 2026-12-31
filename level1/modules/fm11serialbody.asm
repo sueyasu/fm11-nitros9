@@ -1,7 +1,7 @@
 ********************************************************************
 * Shared FM-11 USART0 SCF driver (Level 1 and Level 2).
 * SERIAL-1: receive IRQ, 256-byte FIFO and signal-driven Read.
-* Transmit retains the existing spin/yield policy until SERIAL-2.
+* SERIAL-2: TXRDY IRQ while a writer waits; no transmit FIFO.
 ********************************************************************
 
                     org       0
@@ -20,6 +20,7 @@ V.RxTail            rmb       1
 V.RxFull            rmb       1
 V.RxWait            rmb       1
 V.RxRegistered      rmb       1
+V.TxWait            rmb       1
 V.RxFIFO            rmb       256
 MemSize             equ       .
 
@@ -48,13 +49,15 @@ Init                pshs      cc,y
                     clr       V.RxFull,u
                     clr       V.RxWait,u
                     clr       V.RxRegistered,u
+                    clr       V.TxWait,u
                     ldd       #FM11_IRQSTAT
                     leax      RxIRQPacket,pcr
-                    leay      RxIRQService,pcr
+                    leay      SerialIRQService,pcr
                     os9       F$IRQ
                     orcc      #IntMasks
                     bcs       InitError
                     inc       V.RxRegistered,u
+                    lbsr      TxDisable
                     lbsr      RxEnable
                     puls      cc,y
                     clrb
@@ -79,10 +82,11 @@ Term                pshs      cc,y
                     tst       V.RxRegistered,u
                     beq       TermDone
                     lda       >FM11_IRQ_SHADOW
-                    anda      #^FM11_IRQ_RX
+                    anda      #^(FM11_IRQ_RX+FM11_IRQ_TX)
                     sta       >FM11_IRQ_SHADOW
                     sta       >FM11_IRQEN
                     clr       V.RxWait,u
+                    clr       V.TxWait,u
                     ldd       #FM11_IRQSTAT
                     ldx       #0
                     os9       F$IRQ
@@ -146,14 +150,30 @@ ReadError           puls      cc
                     orcc      #Carry
                     rts
 
-* FD03 bit 7 is shared with TXRDY; claim only our enabled RXRDY.
+* FD03 bit 7 is shared by RXRDY and TXRDY. Service both enabled
+* sources even if RX claimed the interrupt. Return carry set only
+* if neither source was ours.
+SerialIRQService    pshs      cc
+                    orcc      #IntMasks
+                    bsr       RxIRQService
+                    bcs       SerialIRQTxOnly
+                    lbsr      TxIRQService
+                    bra       SerialIRQAck
+SerialIRQTxOnly     lbsr      TxIRQService
+                    bcs       SerialIRQOther
+SerialIRQAck        puls      cc
+                    clrb
+                    rts
+SerialIRQOther      puls      cc
+                    orcc      #Carry
+                    rts
+
+* Claim only enabled RXRDY.
 * U = device statics, DP = kernel. The data register acknowledges RX.
 * Service one byte per entry to keep the IRQ bounded. On overflow,
 * discard the newest byte but acknowledge RX so IRQ cannot get stuck.
 * Retain the previous policy of discarding corrupt received bytes.
-RxIRQService        pshs      cc
-                    orcc      #IntMasks
-                    lda       >FM11_IRQ_SHADOW
+RxIRQService        lda       >FM11_IRQ_SHADOW
                     bita      #FM11_IRQ_RX
                     beq       RxIRQOther
                     ldx       V.PORT,u
@@ -164,21 +184,30 @@ RxIRQService        pshs      cc
                     bne       RxIRQBad
                     lda       DataReg,x
 * SCF supplies the interrupt/abort characters from the active path.
-* A sleeping reader receives the configured signal, not a stray
+* A sleeping reader or writer receives the configured signal, not a stray
 * control character on its next read. NUL and disabled controls are
 * ordinary data. Without a waiter preserve byte-stream behavior.
                     tst       V.RxWait,u
+                    bne       RxIRQControl
+                    tst       V.TxWait,u
                     beq       RxIRQQueue
-                    tsta
+RxIRQControl        tsta
                     beq       RxIRQQueue
                     cmpa      V.INTR,u
                     beq       RxIRQIntr
                     cmpa      V.QUIT,u
                     bne       RxIRQQueue
                     ldb       #S$Abort
-                    bra       RxIRQSignal
+                    bra       RxIRQControlSignal
 RxIRQIntr           ldb       #S$Intrpt
-                    bra       RxIRQSignal
+RxIRQControlSignal  tst       V.RxWait,u
+                    bne       RxIRQSignal
+                    lda       V.TxWait,u
+                    pshs      a
+                    lbsr      TxDisarm
+                    puls      a
+                    os9       F$Send
+                    bra       RxIRQAck
 RxIRQQueue          tst       V.RxFull,u
                     bne       RxIRQAck
                     ldb       V.RxTail,u
@@ -199,55 +228,95 @@ RxIRQSignal         lda       V.RxWait,u
 RxIRQBad            lda       DataReg,x
                     lda       #CmdEnable
                     sta       CtrlReg,x
-RxIRQAck            puls      cc
-                    clrb
+RxIRQAck            clrb
                     rts
-RxIRQOther          puls      cc
-                    orcc      #Carry
+RxIRQOther          orcc      #Carry
                     rts
 
 ********************************************************************
-* Write
-*
-* Input character is in A.  Poll TXRDY, yielding the remainder of the
-* current time slice while the transmitter is not ready.
+* Transmit. TXRDY is level-sensitive: open its gate only when a
+* writer is asleep (or about to sleep), and close it before wakeup.
+* All gate helpers run under IntMasks and preserve the other gates.
 ********************************************************************
+TxEnable            lda       >FM11_IRQ_SHADOW
+                    ora       #FM11_IRQ_TX
+                    sta       >FM11_IRQ_SHADOW
+                    sta       >FM11_IRQEN
+                    rts
+TxDisarm            clr       V.TxWait,u
+TxDisable           lda       >FM11_IRQ_SHADOW
+                    bita      #FM11_IRQ_TX
+                    beq       TxDisableDone
+                    anda      #^FM11_IRQ_TX
+                    sta       >FM11_IRQ_SHADOW
+                    sta       >FM11_IRQEN
+TxDisableDone       rts
 
-Write               pshs      dp
-                    pshs      a
-                    tfr       u,d
-                    tfr       a,dp
-                    puls      a
-                    ldx       <V.PORT
+TxIRQService        lda       >FM11_IRQ_SHADOW
+                    bita      #FM11_IRQ_TX
+                    beq       TxIRQOther
+                    ldx       V.PORT,u
+                    ldb       StatReg,x
+                    bitb      #StatTxRdy
+                    beq       TxIRQOther
+                    bsr       TxDisable
+                    lda       V.TxWait,u
+                    clr       V.TxWait,u
+                    tsta
+                    beq       TxIRQAck
+                    ldb       #S$Wake
+                    os9       F$Send
+TxIRQAck            clrb
+                    rts
+TxIRQOther          orcc      #Carry
+                    rts
 
-* Same spin-then-yield policy as Read: TXRDY at 9600 bps recurs
-* every ~1 ms, so tick-granularity sleeping caps output near
-* 50 cps on real hardware.
-                    pshs      a
-WriteWait           ldx       #4000
-                    pshs      x
-WriteSpin           ldx       <V.PORT
+* SCF serializes writers. Keep the pending byte on the caller's
+* stack, just as Read sleeps with its call frame intact. Recheck
+* TXRDY after every wake (including unrelated signals); never poll
+* the transmitter or use a periodic tick as the normal wait.
+Write               pshs      cc,a
+WriteCheck          orcc      #IntMasks
+                    ldx       >D.Proc
+                    lda       P$State,x
+                    bita      #Condem
+                    bne       WriteAbort
+                    ldb       P$Signal,x
+                    cmpb      #S$Wake
+                    bhi       WriteError
+                    ldx       V.PORT,u
                     ldb       StatReg,x
                     bitb      #StatTxRdy
                     bne       WriteReady
-                    ldx       ,s
-                    leax      -1,x
-                    stx       ,s
-                    bne       WriteSpin
-                    leas      2,s
-                    ldx       #1
+                    ldx       >D.Proc
+                  IFGT      Level-1
+                    cmpx      >D.SysPrc
+                    beq       WriteNotReady
+                  ENDC
+                    lda       P$ID,x
+                    beq       WriteNotReady
+                    sta       V.TxWait,u
+                    lbsr      TxEnable
+                    ldx       #0
+                    andcc     #^IntMasks
                     os9       F$Sleep
-                    bcs       WriteAbort
-                    bra       WriteWait
-WriteReady          leas      2,s
-                    puls      a
+                    orcc      #IntMasks
+                    bcs       WriteError
+                    lbsr      TxDisarm
+                    bra       WriteCheck
+WriteReady          lbsr      TxDisarm
+                    lda       1,s
                     sta       DataReg,x
+                    puls      cc,a
                     clrb
-                    andcc     #^Carry
-                    puls      dp,pc
-WriteAbort          leas      1,s
+                    rts
+WriteNotReady       ldb       #E$NotRdy
+                    bra       WriteError
+WriteAbort          ldb       #E$PrcAbt
+WriteError          lbsr      TxDisarm
+                    puls      cc,a
                     orcc      #Carry
-                    puls      dp,pc
+                    rts
 
 ********************************************************************
 * GetStat

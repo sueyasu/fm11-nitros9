@@ -10,5 +10,5 @@
                     use       defsfile
                     endc
 
-edition             set       2
+edition             set       3
                     use       fm11serialbody.asm

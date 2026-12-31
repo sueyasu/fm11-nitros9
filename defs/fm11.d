@@ -19,6 +19,7 @@ FM11_EVENT_PENDING  equ       $001E
 FM11_EVENT_ENABLED  equ       $001F
 FM11_IRQEN          EQU       $FD02
 FM11_IRQSTAT        EQU       $FD03
+FM11_IRQ_TX         EQU       $02
 FM11_IRQ_RX         EQU       $04
 FM11_IRQ_PTM        EQU       $10
 FM11_IRQSTAT_PTM    EQU       $01

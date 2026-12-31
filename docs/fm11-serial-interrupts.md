@@ -1,9 +1,9 @@
-# FM-11 USART0 interrupt-driven receive (SERIAL-1)
+# FM-11 USART0 interrupt-driven receive and transmit (SERIAL-1/2)
 
 Level 1 and Level 2 use one fm11serial implementation
 (`level1/modules/fm11serialbody.asm`). The driver retains REL's existing
-8251A x16, 8N1 initialization and existing TXRDY spin/yield policy.
-SERIAL-2 will change transmit; SERIAL-3 will handle communication settings;
+8251A x16, 8N1 initialization.
+SERIAL-3 will handle communication settings;
 SERIAL-4 will extend error handling. The corrected external clock is
 provided by fm11-emulator SERIAL-0.
 
@@ -16,7 +16,7 @@ provided by fm11-emulator SERIAL-0.
 - IRQ mask updates use the kernel RAM shadow at 001Ch under IntMasks.
   Both clock drivers preserve already-enabled gates on first F$STime;
   Level 1 KRN / Level 2 REL clear the shadow at cold boot.
-- The IRQ service only claims enabled RXRDY, reads FD06 to acknowledge,
+- The IRQ service claims enabled RXRDY, reads FD06 to acknowledge,
   and appends to a 256-byte circular buffer. Separate full and empty
   state permits using all 256 slots; indexes are unsigned.
   Overflow discards the newest byte, and bad incoming bytes are discarded
@@ -29,17 +29,37 @@ provided by fm11-emulator SERIAL-0.
   F$Sleep(X=0). The IRQ clears the waiter and sends S$Wake. A signal
   arriving before sleep remains pending until F$Sleep consumes it.
   A wake without data rechecks the FIFO and sleeps again.
-- SCF serializes access to the device. When a reader is waiting, the
+- SCF serializes access to the device. When a reader or writer is waiting, the
   configured nonzero V.INTR/V.QUIT bytes send S$Intrpt/S$Abort instead
   of being queued a second time. Elsewhere bytes remain data, as in
   the previous receive driver. A pending process signal or condemnation
-  also exits Read, with the waiter cleared on every sleep return.
+  also exits Read/Write, with the waiter cleared on every sleep return.
   No attempt is made to signal a stale last-used process ID.
 - Level 2's kernel system process cannot call F$Sleep meaningfully;
   if its buffer is empty, Read returns E$NotRdy instead of spinning.
-- Term closes only the RX gate, clears the waiter and unregisters the
+- Term closes the RX and TX gates, clears both waiters and unregisters the
   poll entry before IOMAN frees the static storage. It leaves USART
-  mode and TX state unchanged. Reinitialization starts with an empty FIFO.
+  mode unchanged. Reinitialization starts with an empty FIFO.
+
+## Transmit (SERIAL-2)
+
+- FD02 bit 1 (02h) enables TXRDY; FD07 bit 0 identifies TXRDY.
+  The shared IRQ entry services both enabled sources when both are ready.
+- Write transmits immediately if ready. Otherwise it publishes one
+  process ID and enables TXRDY under IntMasks, then sleeps indefinitely
+  (F$Sleep X=0) until woken. The pending byte stays on its stack, not in
+  a transmit FIFO. Every wake rechecks readiness and process signals.
+- The ISR closes the TX gate before clearing the waiter and sending
+  S$Wake, preventing a continuous TXRDY interrupt when idle.
+  A ready source with no waiter is also disarmed. The sender alone
+  writes FD06. RX, PTM and FDD gates are preserved.
+- When CTS inhibits transmission in the emulator, TXRDY is false;
+  transmit resumes on the readiness interrupt, with no periodic polling.
+  Interrupt/abort cancels a blocked write, closes the gate and returns
+  the error without submitting the pending byte. Ordinary input is
+  still queued while waiting for TX.
+- Level 2 system-process calls return E$NotRdy if TX is unavailable
+  (F$Sleep would be a no-op); immediate writes remain supported.
 
 ## Regression test
 
@@ -55,7 +75,10 @@ mock F$IRQ, F$Send, F$Sleep and UART services. It exercises registration
 failure, mask preservation, IRQ source discrimination, all 256 buffer
 positions, wraparound, overflow, SS.Ready, corrupt-byte discard, wakeup
 without data, IRQ before sleep, interrupt/abort characters, the Level 2
-system-process check and Term/reinitialization.
+system-process check and Term/reinitialization. TX cases include immediate
+write, busy transmitter/CTS wait, unrelated wake, simultaneous RX/TX,
+control-character and external cancellation, sleep errors, stale TX gate
+and gate cleanup on Term.
 
 The mock scheduler test is not a substitute for booting the complete
 kernel. Build and test 2D and 2HD for both levels and CPU variants:
@@ -70,7 +93,8 @@ done
 
 On fm11-emulator, open a /T1 shell using the PTY, enter commands,
 test Ctrl-C or the descriptor's quit character during blocked input,
-repeat opening and closing /T1, and run disk access while receiving
+repeat opening and closing /T1, run a long listing at 9600/19200 bps,
+check that Ctrl-C interrupts output, and run disk access while receiving
 serial input. Try immediate (default) and clocked PTY; for 19200 bps
 in x16 mode, use Communication SW4..8=4 (00100) with SERIAL-0.
 For clocked bursts, exercise continuous reception within buffer
