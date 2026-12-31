@@ -131,13 +131,10 @@ FUnlinkTarget       ldx       2,s       ; get pointer to register stack
                     os9       F$IODel   ; device still being used by somebody else?
                     bcc       FUnlinkDltModMem ; no, go on
                     ldd       MD$Link,u ; put the link count back to where it was
-                  IFNE    H6309   ; begin conditional assembly for H6309
-                    incd                ; update processor state
-                  ELSE
-                    addd      #$0001    ; add #$0001 to D
-                  ENDC
+* Use ADDD on both CPUs: unlike INCD, it updates the carry flag.
+                    addd      #$0001    ; restore link count and clear carry
                     std       MD$Link,u ; store D at MD$Link,u
-                    bra       FUnlinkPrgLclData ; return error
+                    bra       FUnlinkPrgLclData ; return to caller
 * Clear module from memory
 FUnlinkDltModMem    bsr       DelMod    ; delete module from memory & module dir
 FUnlinkBlock        ldb       ,s        ; get block
