@@ -1,10 +1,9 @@
-# FM-11 USART0 interrupt-driven receive and transmit (SERIAL-1/2)
+# FM-11 USART0 interrupt-driven receive, transmit and configuration (SERIAL-1/2/3)
 
 Level 1 and Level 2 use one fm11serial implementation
 (`level1/modules/fm11serialbody.asm`). The driver retains REL's existing
-8251A x16, 8N1 initialization.
-SERIAL-3 will handle communication settings;
-SERIAL-4 will extend error handling. The corrected external clock is
+8251A x16, 8N1 initialization as the default. SERIAL-3 implements
+SS.ComSt for asynchronous format changes. SERIAL-4 will extend error handling. The corrected external clock is
 provided by fm11-emulator SERIAL-0.
 
 ## Receive and IRQ ownership
@@ -39,7 +38,8 @@ provided by fm11-emulator SERIAL-0.
   if its buffer is empty, Read returns E$NotRdy instead of spinning.
 - Term closes the RX and TX gates, clears both waiters and unregisters the
   poll entry before IOMAN frees the static storage. It leaves USART
-  mode unchanged. Reinitialization starts with an empty FIFO.
+  mode unchanged. Reinitialization starts with an empty FIFO and restores
+  8N1/x16 once TXEMPTY is asserted.
 
 ## Transmit (SERIAL-2)
 
@@ -61,6 +61,76 @@ provided by fm11-emulator SERIAL-0.
 - Level 2 system-process calls return E$NotRdy if TX is unavailable
   (F$Sleep would be a no-op); immediate writes remain supported.
 
+## Communication settings (SERIAL-3)
+
+The Communication SW4..8 DIP bank is wired to the external 8251 clock.
+It is not exposed as a readable register in the FM-11 I/O map implemented
+by fm11-emulator; FD23 is the **boot** DIP, not the communication DIP.
+No new emulator-only register is introduced. The hardware clock, divided
+by the 8251 mode, determines the actual baud. The driver cannot report
+a measured absolute baud rate or change the DIP switches from software.
+
+/T1 now defaults to `par=00 bau=0F` (8N1, x16). The baud field retains
+the OS-9 word-size (bit 5) and stop-bit (bit 4) layout, but reserves the
+two otherwise unused low-nibble values for FM-11:
+
+| Low nibble | Meaning |
+| --- | --- |
+| F | External DIP clock /16 (default) |
+| E | External DIP clock /64 |
+
+| SW4..8 (decimal) | x16 baud (F) | x64 baud (E) |
+| ---: | ---: | ---: |
+| 8 | 300 | 75 |
+| 9 | 600 | 150 |
+| 0 | 1200 | 300 |
+| 1 | 2400 | 600 |
+| 2 | 4800 | 1200 |
+| 3 | 9600 | 2400 |
+| 4 | 19200 | 4800 |
+| 5 | 38400 (derived, not documented for real hardware) | 9600 |
+
+Other DIP combinations and synchronous operation are not supported by
+this stage. The listed external clocks are those verified in the
+fm11-emulator SERIAL-0 mapping; actual hardware availability must be
+verified separately.
+
+`tmode` uses hexadecimal option bytes. On the serial path (or with
+the appropriate path selected), examples:
+
+```sh
+tmode                         # query current format
+tmode par=00 bau=0F           # 8N1 x16
+tmode par=60 bau=2F           # 7E1 x16
+tmode par=20 bau=1F           # 8O2 x16
+tmode par=00 bau=0E           # 8N1 x64
+```
+
+For instance, with DIP=4, `bau=0F` means 19200 bps and `bau=0E`
+means 4800 bps. Change the remote terminal to match after changing the
+guest format. Use the local console or a script if disconnecting the
+interactive serial session is undesirable.
+
+The driver accepts no/odd/even parity (00/20/60), 7/8 data bits and 1/2
+stop bits; unsupported parity, absolute baud codes, and reserved bits
+return E$IllArg. Old stock descriptors' 8N1/B9600 setting is normalized
+on SS.Open for compatibility, not treated as a speed request.
+SS.ComSt GetStat returns the current device-wide settings via caller Y,
+as expected by SCF's SS.Opt and tmode (DSR absence in caller B bit 6).
+Changing the options really programs the 8251A; no kernel/SCF or tmode
+changes are needed. Ordinary option changes such as echo do not
+reconfigure the UART if its communication settings are unchanged.
+A new attachment establishes default mode; an explicit descriptor
+format applies on first Open via the standard SCF call.
+
+Reconfiguration is allowed only with TXEMPTY asserted, no unread UART
+byte, and no sleeping reader/writer. E$DevBsy means retry after the device
+is quiet. No transmit or completed software-buffered receive bytes are
+discarded by SS.ComSt. Hardware RX in flight during a format transition
+may be lost; stop the remote sender before a change. Gate updates use
+the shared IRQ shadow and preserve PTM/FDD and other sources. SS.Break
+and SS.HngUp remain legacy no-ops pending SERIAL-4.
+
 ## Regression test
 
 With Python 3, C++17 compiler, lwasm and a local fm11-emulator checkout:
@@ -71,14 +141,17 @@ scripts/fm11/test-serial-rx.sh ../fm11-emulator
 
 This assembles the actual driver for all four Level/CPU combinations
 and executes its routines on the emulator's standalone 6x09 core with
-mock F$IRQ, F$Send, F$Sleep and UART services. It exercises registration
+mock F$IRQ, F$Send, F$Sleep and UART byte transfer/status; the emulator's
+real 8251A control parser and clock mapping check the mode words. It exercises registration
 failure, mask preservation, IRQ source discrimination, all 256 buffer
 positions, wraparound, overflow, SS.Ready, corrupt-byte discard, wakeup
 without data, IRQ before sleep, interrupt/abort characters, the Level 2
 system-process check and Term/reinitialization. TX cases include immediate
 write, busy transmitter/CTS wait, unrelated wake, simultaneous RX/TX,
 control-character and external cancellation, sleep errors, stale TX gate
-and gate cleanup on Term.
+and gate cleanup on Term. SERIAL-3 covers all 24 supported formats,
+eight external clock settings, SS.ComSt round-trip, legacy descriptor,
+no-op updates, invalid requests, busy transitions and FIFO/IRQ mask preservation.
 
 The mock scheduler test is not a substitute for booting the complete
 kernel. Build and test 2D and 2HD for both levels and CPU variants:

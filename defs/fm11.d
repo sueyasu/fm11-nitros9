@@ -44,6 +44,9 @@ UART_DATA           EQU       $FD06
 UART_CTRL           EQU       $FD07
 UART_TXRDY          EQU       $01
 UART_RXRDY          EQU       $02
+* FM-11 PD.BAU low nibble: external DIP clock, no readable baud selector.
+FM11_BAUD_DIP64     EQU       $0E
+FM11_BAUD_DIP16     EQU       $0F
 DPort               SET       $FD30
 HW.Page             SET       $FD
                     ENDC

@@ -2,6 +2,7 @@
 * Shared FM-11 USART0 SCF driver (Level 1 and Level 2).
 * SERIAL-1: receive IRQ, 256-byte FIFO and signal-driven Read.
 * SERIAL-2: TXRDY IRQ while a writer waits; no transmit FIFO.
+* SERIAL-3: SS.ComSt for asynchronous framing and DIP clock divider.
 ********************************************************************
 
                     org       0
@@ -11,8 +12,12 @@ StatReg             equ       CtrlReg
 
 StatTxRdy           equ       $01
 StatRxRdy           equ       $02
+StatTxEmpty         equ       $04
+StatDSR             equ       $80
 StatRxErr           equ       $38                   PE|OE|FE
 CmdEnable           equ       $37
+ModeDefault         equ       $4E       8N1, x16
+ComDefault          equ       PARNONE*256+WORD8+STOP1+FM11_BAUD_DIP16
 
                     org       V.SCF
 V.RxHead            rmb       1
@@ -21,6 +26,8 @@ V.RxFull            rmb       1
 V.RxWait            rmb       1
 V.RxRegistered      rmb       1
 V.TxWait            rmb       1
+V.ComType           rmb       1          PD.PAR
+V.ComBaud           rmb       1          PD.BAU (adjacent)
 V.RxFIFO            rmb       256
 MemSize             equ       .
 
@@ -50,6 +57,12 @@ Init                pshs      cc,y
                     clr       V.RxWait,u
                     clr       V.RxRegistered,u
                     clr       V.TxWait,u
+* A previous attachment may have left a different mode or a last
+* character in flight. Never reset a nonempty transmitter.
+                    ldx       V.PORT,u
+                    ldb       StatReg,x
+                    bitb      #StatTxEmpty
+                    beq       InitBusy
                     ldd       #FM11_IRQSTAT
                     leax      RxIRQPacket,pcr
                     leay      SerialIRQService,pcr
@@ -58,10 +71,16 @@ Init                pshs      cc,y
                     bcs       InitError
                     inc       V.RxRegistered,u
                     lbsr      TxDisable
+                    lda       #ModeDefault
+                    lbsr      ProgramMode
+                    ldd       #ComDefault
+                    std       V.ComType,u
                     lbsr      RxEnable
                     puls      cc,y
                     clrb
                     rts
+InitBusy            ldb       #E$DevBsy
+                    bra       InitError
 InitError           puls      cc,y
                     orcc      #Carry
                     rts
@@ -330,6 +349,8 @@ GStt                cmpa      #SS.EOF
                     beq       GSReady
                     cmpa      #SS.ScSiz
                     beq       GSScSiz
+                    cmpa      #SS.ComSt
+                    beq       GSComSt
                     ldb       #E$UnkSvc
                     orcc      #Carry
                     rts
@@ -355,35 +376,154 @@ GSScSiz             ldx       PD.RGS,y
                     std       R$X,x
                     ldd       #25
                     std       R$Y,x
+                    bra       GSOk
+* Return the actual driver-wide format, not a nominal path baud.
+* DSR is readable (8251 status bit 7); DCD is not independently
+* readable here. Carrier-loss handling belongs to SERIAL-4.
+GSComSt             pshs      cc
+                    orcc      #IntMasks
+                    ldx       PD.RGS,y
+                    ldd       V.ComType,u
+                    std       R$Y,x
+                    pshs      x
+                    ldx       V.PORT,u
+                    ldb       StatReg,x
+                    andb      #StatDSR
+                    bne       GSComDSR
+                    ldb       #$40                 6551-style DSR absent
+                    bra       GSComStatus
+GSComDSR            clrb
+GSComStatus         puls      x
+                    stb       R$B,x
+                    puls      cc
 GSOk                clrb
                     rts
 
 ********************************************************************
 * SetStat
-*
-* The UART mode is still initialized by REL (8N1, x16).
-* Communication options will be handled in SERIAL-3.  Accept the common SCF control calls as
-* no-ops.  Unsupported calls return E$UnkSvc.
+* SS.ComSt uses the standard OS-9 caller Y=parity:baud/size/stop
+* format. The FM-11 switch bank selects the external clock electrically;
+* it is not a software baud-rate register or a readable DIP register.
+* E/F in the low nibble mean external clock /64 or /16, respectively.
+* No fiction that an absolute baud rate can be selected or read.
 ********************************************************************
 
 SStt                cmpa      #SS.Open
-                    beq       SSOk
+                    beq       SSOpen
                     cmpa      #SS.Close
                     beq       SSOk
                     cmpa      #SS.ComSt
-                    beq       SSOk
+                    beq       SSSetCom
                     cmpa      #SS.HngUp
                     beq       SSOk
                     cmpa      #SS.Break
                     beq       SSOk
-
                     ldb       #E$UnkSvc
                     orcc      #Carry
                     rts
 
+* Accept the original stock /T1 descriptor's 8N1/B9600 on Open.
+* It never actually selected 9600; normalize only that legacy default.
+* Explicit SS.ComSt requests for absolute baud codes still fail.
+SSOpen              ldd       PD.PAR,y
+                    cmpd      #PARNONE*256+WORD8+STOP1+B9600
+                    bne       SSOk
+                    ldb       #FM11_BAUD_DIP16
+                    stb       PD.BAU,y
 SSOk                clrb
-                    andcc     #^Carry
                     rts
+
+SSSetCom            pshs      cc
+                    orcc      #IntMasks
+                    ldx       PD.RGS,y
+                    ldd       R$Y,x
+                    cmpd      V.ComType,u
+                    beq       SSComOK              SS.Opt may be unrelated
+                    pshs      d                    keep requested format
+* Only none, odd, even parity. Mark/space and handshake bits unsupported.
+                    cmpa      #PARNONE
+                    beq       SSComNone
+                    cmpa      #PARODD
+                    beq       SSComOdd
+                    cmpa      #PAREVEN
+                    bne       SSComBad
+                    lda       #$30
+                    bra       SSComSize
+SSComOdd            lda       #$10
+                    bra       SSComSize
+SSComNone           clra
+SSComSize           bitb      #$C0
+                    bne       SSComBad
+                    bitb      #WORD7
+                    bne       SSComSeven
+                    ora       #$0C                 8 bits
+                    bra       SSComStop
+SSComSeven          ora       #$08                 7 bits
+SSComStop           bitb      #STOP2
+                    bne       SSComTwo
+                    ora       #$40                 1 stop
+                    bra       SSComDiv
+SSComTwo            ora       #$C0                 2 stops
+SSComDiv            andb      #$0F
+                    cmpb      #FM11_BAUD_DIP16
+                    beq       SSCom16
+                    cmpb      #FM11_BAUD_DIP64
+                    bne       SSComBad
+                    ora       #3
+                    bra       SSComCheck
+SSCom16             ora       #2
+
+* Never truncate a transmission or reset an unread UART byte. Unlike
+* TXRDY, TXEMPTY has no interrupt, so reject busy reconfiguration
+* without spinning or sleeping. Buffered RX bytes remain intact.
+SSComCheck          tst       V.TxWait,u
+                    bne       SSComBusy
+                    tst       V.RxWait,u
+                    bne       SSComBusy
+                    ldx       V.PORT,u
+                    ldb       StatReg,x
+                    andb      #StatTxEmpty+StatRxRdy
+                    cmpb      #StatTxEmpty
+                    bne       SSComBusy
+                    lbsr      ProgramMode
+                    puls      d
+                    std       V.ComType,u
+SSComOK             puls      cc
+                    clrb
+                    rts
+SSComBad            ldb       #E$IllArg
+                    bra       SSComError
+SSComBusy           ldb       #E$DevBsy
+SSComError          leas      2,s
+                    puls      cc
+                    orcc      #Carry
+                    rts
+
+* A=8251 async mode. Caller holds IRQ/FIRQ masks, and no TX is in
+* flight. The three zero bytes synchronize the 8251 control parser
+* even if a previous mode was synchronous; then internal reset,
+* mode, command. Preserve the other IRQ sources exactly.
+ProgramMode         pshs      a
+                    lda       >FM11_IRQ_SHADOW
+                    pshs      a
+                    anda      #^(FM11_IRQ_RX+FM11_IRQ_TX)
+                    sta       >FM11_IRQ_SHADOW
+                    sta       >FM11_IRQEN
+                    ldx       V.PORT,u
+                    clra
+                    sta       CtrlReg,x
+                    sta       CtrlReg,x
+                    sta       CtrlReg,x
+                    lda       #$40
+                    sta       CtrlReg,x
+                    lda       1,s
+                    sta       CtrlReg,x
+                    lda       #CmdEnable
+                    sta       CtrlReg,x
+                    puls      a
+                    sta       >FM11_IRQ_SHADOW
+                    sta       >FM11_IRQEN
+                    puls      a,pc
 
                     emod
 ModSize             equ       *

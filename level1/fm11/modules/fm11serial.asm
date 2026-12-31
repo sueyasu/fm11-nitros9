@@ -1,6 +1,6 @@
 ********************************************************************
 * fm11serial - FM-11 Level 1 USART0 SCF driver
-* Shared IRQ-driven receive implementation.
+* Shared IRQ-driven receive/transmit and communication settings.
 ********************************************************************
 
                     nam       fm11serial
@@ -10,5 +10,5 @@
                     use       defsfile
                     endc
 
-edition             set       4
+edition             set       5
                     use       fm11serialbody.asm

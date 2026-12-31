@@ -45,7 +45,7 @@ rev                 set       0
                     fcb       C$BSP               IT.BSE
                     fcb       C$BELL              IT.OVF
                     fcb       PARNONE             IT.PAR
-                    fcb       STOP1+WORD8+B9600   IT.BAU
+                    fcb       STOP1+WORD8+FM11_BAUD_DIP16   IT.BAU
                     fdb       name                IT.D2P
                     fcb       C$XON               IT.XON
                     fcb       C$XOFF              IT.XOFF

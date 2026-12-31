@@ -11,7 +11,7 @@ for cpu in m6809 hd6309; do
     python3 "$CORE/standalone/generate.py" "$CORE/upstream/m6809make.py" \
         "$CORE/standalone/$cpu.lst" "$TMP/fm11_$cpu.hxx"
 done
-"${CXX:-c++}" -std=c++17 -O2 -I"$CORE/standalone" -I"$TMP" \
+"${CXX:-c++}" -std=c++17 -O2 -I"$CORE/standalone" -I"$TMP" -I"$EMU/src/core" -I"$EMU/src/boards" \
     "$ROOT/scripts/fm11/test-serial-rx.cpp" \
     "$CORE/standalone/Six09Core.cpp" "$CORE/standalone/Six09Enhanced.cpp" \
     -o "$TMP/test"

@@ -45,7 +45,7 @@ rev                 set       0
                     fcb       C$BSP
                     fcb       C$BELL
                     fcb       PARNONE
-                    fcb       STOP1+WORD8+B9600
+                    fcb       STOP1+WORD8+FM11_BAUD_DIP16
                     fdb       name
                     fcb       C$XON
                     fcb       C$XOFF

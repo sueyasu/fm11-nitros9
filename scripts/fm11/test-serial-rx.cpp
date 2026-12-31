@@ -3,6 +3,8 @@
 // This checks the real assembly (including unsigned indexing), not a
 // second implementation of the ring buffer.
 #include "Six09Core.h"
+#include "Usart8251.h"
+#include "Fm11SerialClock.h"
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -13,16 +15,19 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <vector>
 using namespace fm11;
 
 struct Bus : Six09Bus {
     std::array<uint8_t,65536> ram{};
     std::deque<uint8_t> rx, tx;
-    bool txReady=true;
+    bool txReady=true, txEmpty=true, dsr=true;
+    Usart8251 uart; // real control-word parser, mocked byte transfers below
+    std::vector<uint8_t> controlWrites;
     uint8_t errors=0, mask=0, command=0;
     unsigned reads=0;
     uint8_t read(uint16_t a) override {
-        if(a==0xfd07) return (txReady?1:0)|(rx.empty()?0:2)|errors;
+        if(a==0xfd07) return (txReady?1:0)|(rx.empty()?0:2)|(txEmpty?4:0)|(dsr?0x80:0)|errors;
         if(a==0xfd06) {
             assert(!rx.empty());
             auto v=rx.front(); rx.pop_front(); ++reads; return v;
@@ -31,8 +36,11 @@ struct Bus : Six09Bus {
     }
     void write(uint16_t a,uint8_t v) override {
         if(a==0xfd02) mask=v;
-        else if(a==0xfd06) { assert(txReady); tx.push_back(v); txReady=false; }
-        else if(a==0xfd07) { command=v; if(v&0x10)errors=0; }
+        else if(a==0xfd06) { assert(txReady); tx.push_back(v); txReady=txEmpty=false; }
+        else if(a==0xfd07) {
+            controlWrites.push_back(v); uart.writeCommand(v);
+            command=v; if(v&0x10)errors=0;
+        }
         else ram[a]=v;
     }
     void word(unsigned a,unsigned v) { ram[a]=v>>8; ram[a+1]=v; }
@@ -143,12 +151,89 @@ struct Test {
         auto r=call("Read");
         assert(!(r.cc&1) && r.a==expected && bus.reads==reads);
     }
+    void getCom(unsigned expected) {
+        auto r=call("GStt",s("SS.ComSt"));
+        const unsigned addr=regs+s("R$Y");
+        assert(!(r.cc&1) && (unsigned(bus.ram[addr])*256+bus.ram[addr+1])==expected);
+        assert(bus.ram[regs+s("R$B")]==(bus.dsr?0:0x40));
+    }
+    Six09Registers setCom(unsigned value) {
+        bus.word(regs+s("R$Y"),value);
+        return call("SStt",s("SS.ComSt"));
+    }
+    void testComSt() {
+        assert(bus.controlWrites==std::vector<uint8_t>({0,0,0,0x40,0x4e,0x37}));
+        getCom(0x000f);
+        bus.dsr=false; getCom(0x000f); bus.dsr=true;
+        // Legacy stock descriptors never selected 9600 itself.
+        bus.word(path+s("PD.PAR"),0x0006);
+        assert(!(call("SStt",s("SS.Open")).cc&1));
+        assert(bus.ram[path+s("PD.BAU")]==0x0f);
+        // Actual 8251 mode and external oscillator, all valid formats.
+        unsigned current=0x000f;
+        irq(0xa6); // software-buffered input survives mode changes
+        for(unsigned par:{0u,0x20u,0x60u})
+            for(unsigned size:{0u,0x20u})
+                for(unsigned stop:{0u,0x10u})
+                    for(unsigned div:{0x0eu,0x0fu}) {
+                        unsigned value=par*256+size+stop+div;
+                        unsigned mode=(par==0?0:par==0x20?0x10:0x30) |
+                            (size?8:12) | (stop?0xc0:0x40) | (div==0xe?3:2);
+                        auto before=bus.controlWrites.size();
+                        assert(!(setCom(value).cc&1));
+                        if(value!=current) {
+                            assert(bus.controlWrites.size()==before+6);
+                            const std::vector<uint8_t> seq={0,0,0,0x40,uint8_t(mode),0x37};
+                            assert(std::equal(seq.begin(),seq.end(),bus.controlWrites.begin()+before));
+                        }
+                        assert(bus.uart.mode()==mode && bus.uart.command()==0x27);
+                        for(unsigned dip:{0u,1u,2u,3u,4u,5u,8u,9u}) {
+                            bus.uart.setExternalClockHz(Fm11SerialClock::asyncClockHz(dip));
+                            assert(bus.uart.baudRate()==Fm11SerialClock::asyncLineBaud(dip,mode));
+                        }
+                        getCom(value);
+                        current=value;
+                        assert(bus.mask==0x34 && bus.ram[s("FM11_IRQ_SHADOW")]==0x34);
+                    }
+        auto before=bus.controlWrites.size();
+        // Idempotent on ordinary SS.Opt; invalid requests never reset.
+        bus.txEmpty=false;
+        assert(!(setCom(current).cc&1));
+        auto r=setCom(0x000f); assert((r.cc&1) && r.b==s("E$DevBsy"));
+        bus.txEmpty=true;
+        for(unsigned invalid:{0x0000u,0x0006u,0x0007u,0x0008u,0x000du,0x004fu,0x008fu,
+                              0xa00fu,0xe00fu,0x010fu,0x800fu}) {
+            r=setCom(invalid);
+            assert((r.cc&1) && r.b==s("E$IllArg"));
+        }
+        bus.rx.push_back(0x55);
+        r=setCom(0x000f); assert((r.cc&1) && r.b==s("E$DevBsy"));
+        assert(bus.rx.size()==1);
+        bus.rx.clear();
+        for(const char* waiter:{"V.RxWait","V.TxWait"}) {
+            v(waiter)=7;
+            r=setCom(0x000f); assert((r.cc&1) && r.b==s("E$DevBsy"));
+            v(waiter)=0;
+        }
+        assert(bus.controlWrites.size()==before && bus.mask==0x34);
+        getCom(current);
+        assert(!(setCom(0x000f).cc&1)); getCom(0x000f);
+        read(0xa6); ready(0);
+        assert(bus.uart.mode()==0x4e);
+    }
     void run() {
-        rejectInstall=true;
+        // First attach cannot truncate data from another attachment.
+        bus.txEmpty=false;
         auto r=call("Init");
+        assert((r.cc&1) && r.b==s("E$DevBsy") && bus.controlWrites.empty() && !installed);
+        bus.txEmpty=true;
+        rejectInstall=true;
+        r=call("Init");
         assert((r.cc&1) && r.b==s("E$Poll") && bus.mask==0x30 && installed==0);
         rejectInstall=false;
         assert(!(call("Init").cc&1) && bus.mask==0x34 && installed==1);
+        assert(bus.uart.mode()==0x4e && bus.uart.command()==0x27);
+        testComSt();
         assert(call("SerialIRQService").cc&1); // TXRDY only, not ours
         // Clock reinitialization must not permanently disable reception.
         bus.ram[s("FM11_IRQ_SHADOW")]=bus.mask=0x10;
@@ -225,8 +310,9 @@ struct Test {
         assert(!(call("Term").cc&1) && !installed && bus.mask==0x10 && v("V.TxWait")==0);
         bus.rx.push_back(0x12);
         assert(call("SerialIRQService").cc&1 && bus.rx.size()==1);
-        bus.rx.clear();
+        bus.rx.clear(); bus.txEmpty=true; bus.txReady=true;
         assert(!(call("Init").cc&1) && installed==1);
+        assert(bus.uart.mode()==0x4e); getCom(0x000f);
         ready(0);
         assert(!(call("Term").cc&1) && !installed);
     }
