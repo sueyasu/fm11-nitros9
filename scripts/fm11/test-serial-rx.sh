@@ -1,0 +1,31 @@
+#!/bin/sh
+# Assemble both levels/CPUs, run their real driver code with the open
+# standalone CPU core from an fm11-emulator checkout.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+EMU=$(CDPATH= cd -- "${1:?usage: $0 /path/to/fm11-emulator}" && pwd)
+CORE="$EMU/third_party/mame6x09"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT HUP INT TERM
+for cpu in m6809 hd6309; do
+    python3 "$CORE/standalone/generate.py" "$CORE/upstream/m6809make.py" \
+        "$CORE/standalone/$cpu.lst" "$TMP/fm11_$cpu.hxx"
+done
+"${CXX:-c++}" -std=c++17 -O2 -I"$CORE/standalone" -I"$TMP" \
+    "$ROOT/scripts/fm11/test-serial-rx.cpp" \
+    "$CORE/standalone/Six09Core.cpp" "$CORE/standalone/Six09Enhanced.cpp" \
+    -o "$TMP/test"
+for level in 1 2; do
+    FM="$ROOT/level$level/fm11"
+    for cpu in 6809 6309; do
+        h=0
+        if [ "$cpu" = 6309 ]; then h=1; fi
+        lwasm --"$cpu" --format=os9 \
+            --pragma=pcaspcr,nosymbolcase,condundefzero,undefextern,dollarnotlocal,noforwardrefmax \
+            --includedir="$FM" --includedir="$ROOT/defs" --includedir="$ROOT/level1/modules" \
+            -Dfm11=1 -DH6309="$h" -DUserMemLimit=64768 -DDrvCount=12 \
+            --symbol-dump="$TMP/serial.sym" --output="$TMP/serial.bin" \
+            "$FM/modules/fm11serial.asm"
+        "$TMP/test" "$TMP/serial.bin" "$TMP/serial.sym" "$cpu"
+    done
+done

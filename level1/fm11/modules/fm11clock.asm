@@ -161,14 +161,16 @@ around@
 
 * Enable PTM interrupt at FM-11 interrupt controller.
 *
-* Initialize the write-side IRQ mask shadows. Drivers update only their bits
-* under IntMasks; FD02 and FD2C reads are not readbacks of these masks.
+* Kernel cold start clears the mask shadows. An SCF device may have
+* installed its RX interrupt before the first F$STime. Preserve all
+* registered gates; FD02 and FD2C are not mask readbacks.
 
-                    lda       #FM11_IRQ_PTM
+                    lda       >FM11_IRQ_SHADOW
+                    ora       #FM11_IRQ_PTM
                     sta       >FM11_IRQ_SHADOW
                     sta       >FM11_IRQEN
-                    clr       >FM11_XIRQ_SHADOW
-                    clr       >FM11_XIRQEN
+                    lda       >FM11_XIRQ_SHADOW
+                    sta       >FM11_XIRQEN
 
 * PTM timer 2:
 *   interrupt enabled
