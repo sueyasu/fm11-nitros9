@@ -1,9 +1,9 @@
 ********************************************************************
 * FM-11 2HD ROM IPL for NitrOS-9 Level 1
 *
-* The FM-11 1MB-FDD bootstrap loads T0/H0/S1-S4 as four native
-* 128-byte sectors (512 bytes total) at $0400.  This IPL loads the 17-sector NitrOS-9
-* boottrack from T0/H1/S1-S17 (256-byte MFM), then jumps
+* The FM-11 bootstrap loads the IPL from T0/H0/S1 onward (256-byte MFM).
+* The IPL code remains limited to 512 bytes at $0400.
+* This IPL loads the 17-sector NitrOS-9 boottrack from T0/H1/S1-S17 (256-byte MFM), then jumps
 * to $EB02 after loading it directly at $EB00.  The complete cylinder 0 is reserved from RBF.
 ********************************************************************
 

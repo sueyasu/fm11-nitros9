@@ -83,20 +83,20 @@ def build_2d(rbf_data, ipl_data, kernel):
 
 
 def build_2hd(rbf_data, ipl_data, kernel):
-    if len(ipl_data) > 4 * 128:
+    if len(ipl_data) > 512:
         raise SystemExit(f"2HD IPL is too large: {len(ipl_data)} bytes")
 
     # Native FM-11 2HD boot cylinder:
-    # T0/H0 = 26 x 128-byte FM, ROM IPL in S1-S4.
+    # T0/H0 = 26 x 256-byte MFM, ROM IPL starts at S1.
     # T0/H1 = 26 x 256-byte MFM, REL/Boot/Krn in S1-S21.
-    h0 = ipl_data.ljust(26 * 128, b"\0")
+    h0 = ipl_data.ljust(26 * 256, b"\0")
     h1 = kernel.ljust(26 * 256, b"\0")
     tracks = [
         (
             0, 0,
             make_track(
                 0, 0,
-                [(s, 0, 0x40) for s in split_fixed(h0, 26, 128)],
+                [(s, 1, 0x00) for s in split_fixed(h0, 26, 256)],
             ),
         ),
         (

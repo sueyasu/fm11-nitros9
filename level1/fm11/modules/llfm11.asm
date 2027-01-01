@@ -5,10 +5,8 @@
 * Normalize to physical indices 0..3 (2D), 4..7 (2HD).
 *
 * 2D geometry:  40 cylinders x 2 sides x 16 x 256-byte sectors.
-* 2HD geometry: 77 cylinders x 2 sides x 26 x 256-byte sectors for
-*               RBF-visible tracks.  Track 0 is boot-only and hidden by
-*               descriptor IT.SOFF=52; its side-0 128-byte special format
-*               is therefore never accessed through RBSuper.
+* 2HD geometry: 77 cylinders x 2 sides x 26 x 256-byte MFM sectors.
+*               Cylinder 0 is boot-only and hidden by IT.SOFF=52.
 ********************************************************************
 
                     nam       llfm11
@@ -145,12 +143,8 @@ SH_GotCyl           lbsr      SeekCylinder
                     ldb       #1
                     bra       SH_GotSide
 SH_Side0            clrb
-SH_GotSide          tsta
-                    bne       SHMFM
-                    tstb
-                    beq       SHSetDensity
-SHMFM               orb       #FM11_FDC_MFM
-SHSetDensity        stb       >FM11_FDC_SIDE
+SH_GotSide          orb       #FM11_FDC_MFM
+                    stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR
@@ -341,43 +335,41 @@ W2D_FDCErr          pshs      a
                     puls      b
                     orcc      #Carry
                     rts
-Write2HD128         lda       #4
+Write2HD256Diag     lda       #4
                     sta       V.AssetCnt,u
-W128Loop            ldx       V.LocalBuf,u
+W256Loop            ldx       V.LocalBuf,u
                     clr       >FM11_DMA1_ADDR_H
                     stx       >FM11_DMA1_ADDR_M
-                    clr       >FM11_DMA1_COUNT_H
-                    lda       #128
-                    sta       >FM11_DMA1_COUNT_L
+                    lda       #1
+                    sta       >FM11_DMA1_COUNT_H
+                    clr       >FM11_DMA1_COUNT_L
                     lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
                     sta       >FM11_DMA1_MODE
                     lda       #FM11_FDC_WRITESEC
                     sta       >FM11_FDC_CMD
                     lbsr      WaitDMA1
-                    lbcs      W128_DMANotDone
+                    lbcs      W256_DMANotDone
                     lbsr      WaitStdFDC
-                    lbcs      W128_FDCErr
+                    lbcs      W256_FDCErr
                     bita      #FM11_FDC_WRITEERR
-                    bne       W128_FDCErr
-                    ldd       V.LocalBuf,u
-                    addd      #128
-                    std       V.LocalBuf,u
+                    bne       W256_FDCErr
+                    inc       V.LocalBuf,u
                     dec       V.AssetCnt,u
-                    beq       W128LoopDone
+                    beq       W256LoopDone
                     inc       >FM11_FDC_SECTOR
-                    bra       W128Loop
-W128LoopDone        clrb
+                    bra       W256Loop
+W256LoopDone        clrb
                     andcc     #^Carry
                     rts
-W128_DMAErr         lbsr      AbortTransfer
+W256_DMAErr         lbsr      AbortTransfer
                     ldb       #$01                diagnostic: DMA error
                     orcc      #Carry
                     rts
-W128_DMANotDone     lbsr      AbortTransfer
+W256_DMANotDone     lbsr      AbortTransfer
                     ldb       #$02                diagnostic: DMA did not complete
                     orcc      #Carry
                     rts
-W128_FDCErr         pshs      a
+W256_FDCErr         pshs      a
                     lbsr      AbortTransfer
                     puls      b                 return raw FDC status to Cobbler
                     orcc      #Carry
@@ -594,11 +586,8 @@ ll_reset            lbsr      InvalidateCylinder
 ********************************************************************
 * SS.FM11IPL - write the reserved ROM IPL slots at physical T0/H0.
 *
-* Boot-ROM analysis shows different native layouts:
-*   2D:  ROM reads S1-S2 as 2 x 256 bytes.  The established NitrOS-9 layout
-*        also reserves S3-S4, so this routine intentionally writes four
-*        256-byte slots and keeps the boottrack start at S5.
-*   2HD: ROM reads S1-S4 as 4 x 128 bytes.
+* Both media use 256-byte MFM sectors; write four reserved slots.
+* The IPL code remains limited to 512 bytes; 2D boottrack starts at S5.
 * FORMAT first creates the sector IDs with SS.WTrk; this routine then writes
 * the corresponding reserved slots without changing the existing layout.
 ********************************************************************
@@ -632,10 +621,11 @@ LIPL_2HD            cmpa      #8
                     clra
                     lbsr      SeekCylinder
                     lbcs      SeekWriteError
-                    clr       >FM11_FDC_SIDE
+                    lda       #FM11_FDC_MFM
+                    sta       >FM11_FDC_SIDE
                     lda       #1
                     sta       >FM11_FDC_SECTOR
-                    lbsr      Write2HD128
+                    lbsr      Write2HD256Diag
                     lbcs      LIPL_Exit
                     lbra      ss_ok
 LIPL_Exit           rts
@@ -643,9 +633,8 @@ LIPL_Exit           rts
 ********************************************************************
 * SS.FM11Boot - rewrite only the reserved NitrOS-9 boottrack sectors.
 *
-* The reserved IPL area is deliberately left untouched.  On 2D the ROM
-* itself reads S1-S2 but S1-S4 remain reserved by the current layout; on
-* 2HD the ROM reads S1-S4 as 128-byte sectors.  Cobbler passes the
+* The reserved IPL area is deliberately left untouched. On 2D the
+* layout reserves S1-S4. Cobbler passes the
 * target-specific 17-sector boottrack image
 * in R$X, so the target media profile is independent of the booted system.
 * For 2D this crosses from H0/S16 to H1/S1; native 2HD uses H1/S1-S17.
@@ -778,12 +767,8 @@ LWT_2HD             cmpa      #8
                     lbcs      LWT_Error
                     ldb       R$Y+1,x
                     andb      #$01
-                    tst       R$U+1,x
-                    bne       LWTMFM
-                    tstb
-                    beq       LWTSetDensity
-LWTMFM              orb       #FM11_FDC_MFM
-LWTSetDensity       stb       >FM11_FDC_SIDE
+                    orb       #FM11_FDC_MFM
+                    stb       >FM11_FDC_SIDE
                     lbsr      FloppyUnitA
                     suba      #4
                     sta       >FM11_FDC_DRIVE
@@ -801,7 +786,7 @@ LWTSetDensity       stb       >FM11_FDC_SIDE
                     lda       #FM11_FDC_WRITETRK
                     sta       >FM11_FDC_CMD
 * WRITE TRACK ends at INDEX, not DMA terminal count.  Supply the full
-* 10900-byte padded buffer for compatibility; native FM uses fewer bytes.
+* 10900-byte padded buffer for compatibility.
                     ldb       #16
 LWTCommandDelay     decb
                     bne       LWTCommandDelay
@@ -811,18 +796,10 @@ LWTCommandDelay     decb
                     lbne      LWT_Error
                     lda       >FM11_DMA1_MODE    acknowledge DEND if set
                     clr       >FM11_DMA1_MODE    stop residual DMA at INDEX
-* Require at least the FM boot stream through its last CRC token,
-* or the MFM stream through its last CRC token. Do not require the gap
-* padding to be consumed; its length differs with rotational timing.
-                    lda       >FM11_FDC_SIDE
-                    bita      #FM11_FDC_MFM
-                    bne       LWTCheckMFM
+* Require the MFM stream through its last CRC token, not gap padding.
                     ldd       >FM11_DMA1_COUNT_H
-                    cmpd      #10900-4418
-                    bra       LWTCheckCount
-LWTCheckMFM         ldd       >FM11_DMA1_COUNT_H
                     cmpd      #10900-(128+26*338-22)
-LWTCheckCount       lbhi      LWT_Error
+                    lbhi      LWT_Error
                     lbra      ss_ok
 
 LWT_ErrorKeep       pshs      b

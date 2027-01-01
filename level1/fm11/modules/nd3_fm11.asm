@@ -25,7 +25,7 @@ edition             set       4
                     fcb       11                   RBSuper drive-table slot
                     fcb       STP.6ms
                     fcb       TYP.FLP+TYP.SOF+TYP.5+TYP.256
-                    fcb       DNS.MFM+DNS.DTD  96 TPI MFM; T0/H0 is native FM 128-byte
+                    fcb       DNS.MFM+DNS.DTD  96 TPI MFM; all tracks MFM 256-byte
                     fdb       77                   cylinders
                     fcb       2                    sides
                     fcb       1                    write verify disabled
@@ -40,7 +40,7 @@ edition             set       4
 * FM-series OS-9 hides the complete boot cylinder from RBF.  Treat it as
 * 52 abstract 256-byte sectors so physical sector 52 maps to T1/H0/S1.
 * Physical cylinder 0 is reserved for the FM-11 IPL/boottrack.
-* Native 2HD geometry uses T0/H0=26x128-byte FM and T0/H1=26x256-byte MFM.
+* 2HD geometry uses 26x256-byte MFM sectors on every track.
                     fcb       0                    IT.SOFF1
                     fcb       0                    IT.SOFF2
                     fcb       52                   IT.SOFF3

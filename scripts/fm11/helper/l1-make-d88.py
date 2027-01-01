@@ -68,11 +68,11 @@ def build_sector_payloads(profile, rbf, ipl, boottrack):
 
     tracks = []
     if profile == "2hd":
-        # Native FM-11 OS-9 2HD: T0/H0 is 26x128-byte FM.
-        if len(ipl_data) > 4 * 128:
+        # All 2HD tracks use 26x256-byte MFM.
+        if len(ipl_data) > 512:
             raise SystemExit(f"2HD IPL is too large: {len(ipl_data)} bytes (max 512)")
-        h0 = ipl_data.ljust(26 * 128, b"\0")
-        tracks.append((0, 0, 128, h0))
+        h0 = ipl_data.ljust(26 * 256, b"\0")
+        tracks.append((0, 0, 256, h0))
         h1 = bt_data.ljust(26 * 256, b"\0")
         tracks.append((0, 1, 256, h1))
     else:
@@ -101,7 +101,7 @@ def make_d88(profile, rbf, ipl, boottrack, dst, label=None):
         offsets[idx] = HEADER_SIZE + len(body)
         spt = len(payload) // ssize
         ncode = {128: 0, 256: 1, 512: 2, 1024: 3}[ssize]
-        density = 0x40 if (profile == "2hd" and cyl == 0 and side == 0) else p["density"]
+        density = p["density"]
         pos = 0
         for r in range(1, spt + 1):
             hdr = struct.pack("<BBBBHBBB5sH", cyl, side, r, ncode, spt,

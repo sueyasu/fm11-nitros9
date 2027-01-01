@@ -58,7 +58,7 @@ if [ "$PHASE" != runtime ]; then
 # Boot-ROM analysis: both profiles load exactly 512 bytes at $0400.
 #   2D:  T0/H0/S1-S2, 2 x 256-byte sectors.  The current disk layout keeps
 #        S3-S4 reserved as compatibility/layout margin; it does not enlarge RBF.
-#   2HD: T0/H0/S1-S4, 4 x 128-byte native IPL sectors.
+#   2HD: T0/H0 starting at S1, 256-byte MFM sectors.
 # shellcheck disable=SC2086
 $AS_RAW --output="$OUT/ipl-2d.bin" "$FM/ipl/ipl_fdd.asm"
 # shellcheck disable=SC2086
@@ -67,7 +67,7 @@ $AS_RAW --output="$OUT/ipl-2hd.bin" "$FM/ipl/ipl_fdd_2hd.asm"
 $AS_RAW --output="$OUT/ipl-hd.bin" "$FM/ipl/ipl_hdd.asm"
 IPL2HDSIZE=$(wc -c < "$OUT/ipl-2hd.bin" | tr -d ' ')
 if [ "$IPL2HDSIZE" -gt 512 ]; then
-    echo "ipl-2hd.bin is too large: $IPL2HDSIZE bytes (max 512 for 4x128-byte native IPL sectors)" >&2
+    echo "ipl-2hd.bin is too large: $IPL2HDSIZE bytes (max 512 for ROM IPL code)" >&2
     exit 1
 fi
 IPL2DSIZE=$(wc -c < "$OUT/ipl-2d.bin" | tr -d ' ')
@@ -84,11 +84,10 @@ fi
 cp "$OUT/ipl-2d.bin" "$OUT/ipl.bin"
 
 # Build the external IPL files installed under /SYS/IPL.
-# Keep the established on-disk layout unchanged in v37-test2:
+# Both IPL assets contain four 256-byte slots:
 #   2D  image passed to SS.FM11IPL remains four 256-byte slots (1024 bytes);
 #       only S1-S2 are read by ROM, S3-S4 remain reserved.
-#   2HD image is stored in the first four 128-byte native sectors; the extra
-#       padding in this build-time buffer is ignored by llfm11.
+#   2HD uses the same four 256-byte slots; its kernel boottrack remains on H1.
 cp "$OUT/ipl-2d.bin" "$OUT/format-ipl-2d.bin"
 cp "$OUT/ipl-2hd.bin" "$OUT/format-ipl-2hd.bin"
 truncate -s 1024 "$OUT/format-ipl-2d.bin" "$OUT/format-ipl-2hd.bin"

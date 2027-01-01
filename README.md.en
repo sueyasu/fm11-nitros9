@@ -193,6 +193,21 @@ Mount the system image in the intended physical drive. In the emulator's DIP set
 
 Both levels use RBSuper slots 0/1 for MD0/1, 2/3 for ND0/1, 4 through 7 for H0 through H3, 8/9 for MD2/3 and 10/11 for ND2/3. Level 1 reserves slots 5 through 7.
 
+
+## 2HD floppy physical format
+
+All 77 cylinders and both heads use 26 sectors of 256 bytes, MFM.
+Cylinder 0 is reserved for booting: the ROM IPL is on head 0 and Bootp1
+on head 1. RBF LSN 0 remains at cylinder 1, head 0, sector 1;
+capacity remains 3952 sectors (988 KiB). The 2D and HDD layouts are unchanged.
+
+Old 2HD media (128-byte FM on cylinder 0/head 0 only) remain RBF-data
+compatible, but the new `cobbler` / `os9gen` IPL writer requires a physical
+FORMAT using the new geometry. Logical-only `format -l` does not change
+physical sector IDs. Back up data before physically formatting and
+rebuilding the boot disk.
+
+
 ## HDD configuration and usage
 
 Standard floppy bootfiles include an M2233B /H0 descriptor on both levels. Level 2 HDD bootfiles contain a descriptor for the boot disk's model and bind it to the actual boot unit at startup. All other HDD descriptors can be loaded as needed on Level 2. Use a descriptor matching the physical unit and disk geometry. To use another model at HDD0 with a resident M2233B descriptor, prepare an OS9Boot containing the appropriate H0 profile.

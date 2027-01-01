@@ -161,12 +161,8 @@ SHGotCyl            lbsr      SeekCylinder
                     ldb       #1
                     lbra       SHGotSide
 SHSide0             clrb
-SHGotSide           tsta
-                    bne       SHMFM
-                    tstb
-                    beq       SHSetDensity
-SHMFM               orb       #FM11_FDC_MFM
-SHSetDensity        stb       >FM11_FDC_SIDE
+SHGotSide           orb       #FM11_FDC_MFM
+                    stb       >FM11_FDC_SIDE
                     tfr       x,d
                     incb
                     stb       >FM11_FDC_SECTOR
@@ -781,10 +777,13 @@ LIPL2HD             cmpa      #8
                     clra
                     lbsr      SeekCylinder
                     lbcs      LIPLIOExit
-                    clr       >FM11_FDC_SIDE
+                    lda       #FM11_FDC_MFM
+                    sta       >FM11_FDC_SIDE
                     lda       #1
                     sta       >FM11_FDC_SECTOR
-                    lbsr      WriteAsset2HD128
+                    lda       #4
+                    sta       V.AssetCnt,u
+                    lbsr      WriteAsset2HD256
                     lbcs      LIPLIOExit
                     lbsr      AssetFreeRAM
                     lbra      StatOK
@@ -1050,36 +1049,6 @@ WriteAsset2HD256Done clrb
                     andcc     #^Carry
                     rts
 
-WriteAsset2HD128    lda       #4
-                    sta       V.AssetCnt,u
-Asset128Loop        pshs      cc
-                    orcc      #IntMasks
-                    lbsr      SetupAssetDMA1
-                    clr       >FM11_DMA1_COUNT_H
-                    lda       #128
-                    sta       >FM11_DMA1_COUNT_L
-                    lda       #FM11_DMA_ENABLE+FM11_DMA_DIR_WRITE
-                    sta       >FM11_DMA1_MODE
-                    lda       #FM11_FDC_WRITESEC
-                    sta       >FM11_FDC_CMD
-                    puls      cc
-                    lbsr      DMA1Wait
-                    lbcs       WriteAssetError
-                    lbsr      WaitStdFDC
-                    lbcs      WriteAssetError
-                    bita      #FM11_FDC_WRITEERR
-                    lbne      WriteAssetError
-                    ldd       V.LocalBuf,u
-                    addd      #128
-                    std       V.LocalBuf,u
-                    dec       V.AssetCnt,u
-                    beq       Asset128LoopDone
-                    inc       >FM11_FDC_SECTOR
-                    bra       Asset128Loop
-Asset128LoopDone    clrb
-                    andcc     #^Carry
-                    rts
-
 WriteAssetError     lbsr      DiskIOFailed
                     orcc      #Carry
                     ldb       #E$Write
@@ -1218,12 +1187,8 @@ LWT2HD              cmpa      #8
                     lbcs      LWTIOError
                     ldb       R$Y+1,x
                     andb      #$01
-                    tst       R$U+1,x
-                    bne       LWTMFM
-                    tstb
-                    beq       LWTSetDensity
-LWTMFM              orb       #FM11_FDC_MFM
-LWTSetDensity       stb       >FM11_FDC_SIDE
+                    orb       #FM11_FDC_MFM
+                    stb       >FM11_FDC_SIDE
                     lbsr      FloppyUnitA
                     suba      #4
                     sta       >FM11_FDC_DRIVE
@@ -1254,7 +1219,7 @@ LWTSetDensity       stb       >FM11_FDC_SIDE
                     lda       #FM11_FDC_WRITETRK
                     sta       >FM11_FDC_CMD
 * WRITE TRACK ends at INDEX, not DMA terminal count.  Supply the full
-* 10900-byte padded buffer for compatibility; native FM uses fewer bytes.
+* 10900-byte padded buffer for compatibility.
                     ldb       #16
 LWTCommandDelay     decb
                     bne       LWTCommandDelay
@@ -1264,18 +1229,10 @@ LWTCommandDelay     decb
                     lbne      LWTIOError
                     lda       >FM11_DMA1_MODE    acknowledge DEND if set
                     clr       >FM11_DMA1_MODE    stop residual DMA at INDEX
-* Require at least the FM boot stream through its last CRC token,
-* or the MFM stream through its last CRC token. Do not require the gap
-* padding to be consumed; its length differs with rotational timing.
-                    lda       >FM11_FDC_SIDE
-                    bita      #FM11_FDC_MFM
-                    bne       LWTCheckMFM
+* Require the MFM stream through its last CRC token, not gap padding.
                     ldd       >FM11_DMA1_COUNT_H
-                    cmpd      #10900-4418
-                    bra       LWTCheckCount
-LWTCheckMFM         ldd       >FM11_DMA1_COUNT_H
                     cmpd      #10900-(128+26*338-22)
-LWTCheckCount       lbhi      LWTIOError
+                    lbhi      LWTIOError
 
 LWTSuccess          lbsr      LWTFreeRAM
                     lbra      StatOK
