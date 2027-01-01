@@ -10,9 +10,7 @@ FMKeyF2             equ       $85
 FMKeyF10            equ       $86
 
 FMKeyRead           pshs      b,x
-                    clra
-                    ldy       #1
-                    os9       I$Read
+                    lbsr      FMKeyByte
                     lbcs      FMKeyFirstError
                     cmpy      #1
                     lbne      FMKeyReturn
@@ -117,15 +115,49 @@ FMKeyNextDone       leas      1,s
                     puls      x,pc
 FMKeyAvailable      leas      1,s
                     puls      x
-                    clra
-                    ldy       #1
-                    os9       I$Read
+                    lbsr      FMKeyByte
                     bcs       FMKeyReadDone
                     cmpy      #1
                     beq       FMKeyReadDone
                     ldb       #E$EOF
                     orcc      #Carry
 FMKeyReadDone       rts
+
+* Read one byte through SCF. Its raw Read treats the first nonzero
+* PD.EOF character as E$EOF (and consumes it rather than copying it).
+* On a terminal whose EOF character is ESC, that is our ANSI prefix.
+* Recover the discarded byte only after checking the actual path options.
+* Do not change the shared path's EOF character or mistake RBF EOF for ESC.
+FMKeyByte           clra
+                    ldy       #1
+                    os9       I$Read
+                    bcc       FMKeyByteDone
+                    cmpb      #E$EOF
+                    bne       FMKeyByteError
+                    pshs      x
+                    leas      -32,s
+                    leax      ,s
+                    clra
+                    ldb       #SS.Opt
+                    os9       I$GetStt
+                    bcs       FMKeyByteEOF
+                    lda       ,s
+                    cmpa      #DT.SCF
+                    bne       FMKeyByteEOF
+                    lda       (PD.EOF-PD.OPT),s
+                    cmpa      #$1B
+                    bne       FMKeyByteEOF
+                    leas      32,s
+                    puls      x
+                    sta       ,x
+                    ldy       #1
+                    andcc     #^Carry
+FMKeyByteDone       rts
+FMKeyByteEOF        leas      32,s
+                    puls      x
+                    ldb       #E$EOF
+FMKeyByteError      orcc      #Carry
+                    rts
 
 * Five-byte zero-padded suffix, then the editor's native key code.
 * Home/End and Page keys produce the existing MinTED control codes.

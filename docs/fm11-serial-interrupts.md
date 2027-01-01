@@ -239,6 +239,14 @@ deliberately does **not** translate /T1 driver input: file transfer,
 binary reads, shell input and every other serial user keep the same
 byte stream. The decoder also accepts the existing native arrow bytes.
 
+On standard FM-11 SCF paths the EOF character is ESC (1Bh). A one-byte
+I$Read consumes that character and returns E$EOF before delivering any
+data. The editor key reader checks SS.Opt after E$EOF: only on a SCF path
+whose EOF character is ESC does it recover the consumed ESC as the ANSI
+prefix. No path settings are changed, and an EOF on RBF or a different
+configured EOF character remains an error. The regression mock reproduces
+this SCF behavior instead of delivering ESC directly to the editor.
+
 | Terminal key | MinTED action |
 | --- | --- |
 | Up/Down/Left/Right | Move cursor (CSI or SS3) |
@@ -249,7 +257,7 @@ byte stream. The decoder also accepts the existing native arrow bytes.
 | Shift-Up/Shift-Down | Page up/down (CSI 1;2A/B) |
 | Shift-Left/Shift-Right | Delete left/right (CSI 1;2D/C) |
 | F1 | Help |
-| F2 | Save |
+| F2 / Ctrl-F | Save |
 | F10 | Exit |
 
 F1/F2 also accept Linux console sequences ESC [[ A/B. Most other function
@@ -269,8 +277,8 @@ the edit mode. F1/F2/F10 are MinTED bindings only.
 
 Use an ANSI-compatible terminal such as picocom on an 80x25 display
 (the driver's SS.ScSiz reports 80x25). SERIAL-4 software flow control
-consumes incoming Ctrl-S/Ctrl-Q by design, so MinTED's F2 save binding
-and translated End key work without turning it off. Ctrl-S remains the
+consumes incoming Ctrl-S/Ctrl-Q by design, so MinTED's F2 or Ctrl-F save binding
+and translated End key work without turning it off. Ctrl-F also works when the host captures function keys. Ctrl-S remains the
 legacy save key when software TX flow is disabled. F10 exits without
 depending on the Ctrl-E abort signal. No baud or flow-control setting
 is automatically changed by the editor.

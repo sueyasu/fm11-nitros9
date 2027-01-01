@@ -23,7 +23,9 @@ struct Test {
     std::map<std::string,unsigned> sym;
     std::deque<int> input;
     unsigned md, sleeps=0, reads=0;
-    bool readError=false, readyError=false, sleepError=false;
+    bool readError=false, readyError=false, sleepError=false, optionsError=false;
+    unsigned eofChar=0x1b, deviceType=0;
+    bool actualEof=false;
     Test(const char* bin,const char* symbols,bool native):
         cpu(bus,native?Six09Model::HD6309:Six09Model::MC6809),md(native?1:0) {
         std::ifstream mod(bin,std::ios::binary), syms(symbols);
@@ -55,16 +57,34 @@ struct Test {
                     ++reads;
                     if(readError || input.empty()){
                         r.cc|=1;r.b=s("E$Read");
+                    }else if(actualEof){
+                        r.cc|=1;r.b=s("E$EOF");r.y=0;
                     }else{
                         assert(input.front()>=0);
-                        bus.ram[buf]=input.front();input.pop_front();
-                        r.y=1;
+                        const unsigned ch=input.front();input.pop_front();
+                        // Match SCF BeginRawRead: the first nonzero EOF
+                        // character is consumed but not copied to user memory.
+                        if(deviceType==s("DT.SCF") && ch!=0 && ch==eofChar){
+                            r.cc|=1;r.b=s("E$EOF");r.y=0;
+                        }else{
+                            bus.ram[buf]=ch;r.y=1;
+                        }
                     }
                 }else if(service==s("I$GetStt")){
-                    assert(r.a==0 && r.b==s("SS.Ready"));
-                    if(readyError){r.cc|=1;r.b=s("E$Read");}
-                    else if(input.empty() || input.front()==-1){r.cc|=1;r.b=s("E$NotRdy");}
-                    else r.b=1;
+                    assert(r.a==0);
+                    if(r.b==s("SS.Opt")){
+                        if(optionsError){r.cc|=1;r.b=s("E$UnkSvc");}
+                        else{
+                            for(unsigned n=0;n<32;++n)bus.ram[r.x+n]=0;
+                            bus.ram[r.x]=deviceType;
+                            bus.ram[r.x+s("PD.EOF")-s("PD.OPT")]=eofChar;
+                        }
+                    }else{
+                        assert(r.b==s("SS.Ready"));
+                        if(readyError){r.cc|=1;r.b=s("E$Read");}
+                        else if(input.empty() || input.front()==-1){r.cc|=1;r.b=s("E$NotRdy");}
+                        else r.b=1;
+                    }
                 }else if(service==s("F$Sleep")){
                     assert(r.x==2);++sleeps;
                     if(sleepError){r.cc|=1;r.b=s("E$PrcAbt");}
@@ -136,6 +156,19 @@ struct Test {
         sleepError=false;input={'a'};readError=true;
         r=call();assert((r.cc&1) && r.b==s("E$Read"));
         readError=false;
+        // Plain ESC when the user explicitly disables the EOF option.
+        eofChar=0;sequence("[A",0x80);sequence("[6~",0x1a);
+        // A different SCF EOF character remains a real EOF.
+        eofChar=0x04;input={4};r=call();assert((r.cc&1) && r.b==s("E$EOF"));
+        sequence("[C",0x83);
+        // Genuine RBF EOF and failure to query options must not be
+        // reinterpreted as ANSI input.
+        deviceType=s("DT.RBF");actualEof=true;input={'x'};
+        r=call();assert((r.cc&1) && r.b==s("E$EOF"));
+        actualEof=false;deviceType=s("DT.SCF");eofChar=0x1b;
+        optionsError=true;input={0x1b};
+        r=call();assert((r.cc&1) && r.b==s("E$EOF"));
+        optionsError=false;
         if(ded){
             // dEd table must preserve existing N/P commands, with Ctrl-N/P
             // independently bound to the next/previous sector.
@@ -149,7 +182,7 @@ struct Test {
                 {0x80,"_up"},{0x81,"_down"},{0x82,"_left"},{0x83,"_right"},
                 {0x1c,"_pageup"},{0x1a,"_pagedown"},{0x10,"_dohome"},
                 {0x11,"_doend"},{0x08,"_backspace"},{0x84,"_help"},
-                {0x85,"_save"},{0x86,nullptr}
+                {0x85,"_save"},{0x06,"_save"},{0x13,"_save"},{0x86,nullptr}
             })dispatch(kv.first,kv.second);
         }
     }

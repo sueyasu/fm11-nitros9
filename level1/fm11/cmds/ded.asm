@@ -129,7 +129,7 @@ curon               fcb       $1B,$5B,$3F,$32,$35,$68          ANSI ESC[?25h
 curoff              fcb       $1B,$5B,$3F,$32,$35,$6C          ANSI ESC[?25l
 name                equ       *
                     fcs       /dEd/
-                    fcb       $07
+                    fcb       $08
                     fcc       /Copyright 1987 Doug DeMartinis/
 lsntitle            fcs       /LSN=$/
 sect                fcs       /SECTOR = $/

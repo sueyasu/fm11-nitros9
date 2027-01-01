@@ -17,7 +17,7 @@
 tylg                set       Prgrm+Objct
 atrv                set       ReEnt+rev
 rev                 set       $03
-edition             set       10
+edition             set       11
 
                     mod       eom,name,tylg,atrv,start,size
 
@@ -139,6 +139,7 @@ K$CtrlE             equ       $05
 K$CtrlW             equ       $17
 K$CtrlR             equ       $12
 K$CtrlS             equ       $13
+K$CtrlF             equ       $06                 ; save without XOFF / function keys
 K$CtrlO             equ       $0f
 K$CtrlG             equ       $07
 K$CtrlU             equ       $15
@@ -166,7 +167,7 @@ msgHelp             fcc       "Minted: Minimalist Text Editor"
                     fcc       "Hot keys:"
                     fcb       $0a,$0d
                     fcb       $0a,$0d
-                    fcc       "Ctrl+S / F2 = Save file"
+                    fcc       "Ctrl+S / Ctrl+F / F2 = Save file"
                     fcb       $0a,$0d
                     fcc       "Ctrl+R      = Rename file"
                     fcb       $0a,$0d
@@ -1774,8 +1775,10 @@ _redo               lda       <key
                     lbsr      _rename
                     lbra      @input
 @ctrl_s             cmpa      #K$CtrlS
+                    beq       @dosave
+                    cmpa      #K$CtrlF
                     bne       @ctrl_e
-                    lbsr      _save
+@dosave             lbsr      _save
                     lbra      @input
 @ctrl_e             cmpa      #K$CtrlE
                     bne       @ctrl_o
