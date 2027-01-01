@@ -17,7 +17,7 @@
 tylg                set       Prgrm+Objct
 atrv                set       ReEnt+rev
 rev                 set       $03
-edition             set       9
+edition             set       10
 
                     mod       eom,name,tylg,atrv,start,size
 
@@ -166,7 +166,7 @@ msgHelp             fcc       "Minted: Minimalist Text Editor"
                     fcc       "Hot keys:"
                     fcb       $0a,$0d
                     fcb       $0a,$0d
-                    fcc       "Ctrl+S      = Save file"
+                    fcc       "Ctrl+S / F2 = Save file"
                     fcb       $0a,$0d
                     fcc       "Ctrl+R      = Rename file"
                     fcb       $0a,$0d
@@ -174,9 +174,9 @@ msgHelp             fcc       "Minted: Minimalist Text Editor"
                     fcb       $0a,$0d
                     fcc       "Ctrl+D      = Duplicate line"
                     fcb       $0a,$0d
-                    fcc       "Ctrl+O      = Online help"
+                    fcc       "Ctrl+O / F1 = Online help"
                     fcb       $0a,$0d
-                    fcc       "Ctrl+E      = Exit"
+                    fcc       "Ctrl+E / F10= Exit"
                     fcb       $0a,$0d
                     fcc       "Ctrl+G      = Go to line"
                     fcb       $0a,$0d
@@ -194,13 +194,13 @@ msgHelp             fcc       "Minted: Minimalist Text Editor"
                     fcb       $0a,$0d
                     fcc       "Shift+Right = Delete right"
                     fcb       $0a,$0d
-                    fcc       "Shift+Up    = Page up"
+                    fcc       "PageUp / Shift+Up = Page up"
                     fcb       $0a,$0d
-                    fcc       "Shift+Down  = Page down"
+                    fcc       "PageDn / Shift+Down = Page down"
                     fcb       $0a,$0d
-                    fcc       "Ctrl+Left   = Go to line begin"
+                    fcc       "Home / Ctrl+Left   = Go to line begin"
                     fcb       $0a,$0d
-                    fcc       "Ctrl+Right  = Go to line end"
+                    fcc       "End / Ctrl+Right   = Go to line end"
                     fcb       $0a,$0d
                     fcb       $0a,$0d
                     fcn       "Press any key to return"
@@ -471,7 +471,7 @@ _error              leax      errPNNF,pcr
                     lda       #stdin
                     ldy       #1
                     leax      key,u
-                    os9       I$Read
+                    lbsr      FMKeyRead
                     clr       <sgn_code
                     rts
 
@@ -490,7 +490,7 @@ _help               lbsr      _curoff
                     lda       #stdin
                     ldy       #1
                     leax      key,u
-                    os9       I$Read
+                    lbsr      FMKeyRead
                     clr       <sgn_code
                     lbsr      _cls
                     lbsr      _renderall
@@ -1191,7 +1191,8 @@ _confirm            pshs      a,b,x,y
                     lda       #stdin
                     ldy       #1
                     leax      key,u
-                    os9       I$Read
+                    lbsr      FMKeyRead
+                    bcs       @cancel
                     ldb       <sgn_code
                     cmpb      #S$Abort
                     beq       @cancel
@@ -1671,7 +1672,7 @@ _input
                     lda       #stdin
                     ldy       #1
                     leax      key,u
-                    os9       I$Read
+                    lbsr      FMKeyRead
                     bcs       @readerror
                     ldb       <sgn_code
                     cmpb      #S$Abort
@@ -1684,6 +1685,17 @@ _input
                     lbeq      @end
                     lbra      @locate
 _redo               lda       <key
+                    cmpa      #FMKeyF1
+                    bne       @notf1
+                    lda       #K$CtrlO
+                    bra       @up
+@notf1              cmpa      #FMKeyF2
+                    bne       @notf2
+                    lda       #K$CtrlS
+                    bra       @up
+@notf2              cmpa      #FMKeyF10
+                    bne       @up
+                    lda       #K$CtrlE
 @up
                     cmpa      #K$Up
                     beq       @doup
@@ -1796,10 +1808,7 @@ _redo               lda       <key
                     lbsr      _doend
                     lbra      @input
 @continue           lbra      @input
-@end                lda       #stdin
-                    ldy       #1
-                    leax      key,u
-                    os9       I$Read
+@end                clr       <sgn_code
 @checkexit          tst       <edited
                     beq       @return
                     clr       <sgn_code
@@ -2460,6 +2469,7 @@ _undo_undo          lbsr      _undo_pop
                     com       <undoflag
                     lbra      _redo
 
+                    use       fm11-editkeys.d
                     emod
 eom                 equ       *
                     end

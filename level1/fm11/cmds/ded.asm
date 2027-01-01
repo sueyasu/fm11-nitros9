@@ -129,7 +129,7 @@ curon               fcb       $1B,$5B,$3F,$32,$35,$68          ANSI ESC[?25h
 curoff              fcb       $1B,$5B,$3F,$32,$35,$6C          ANSI ESC[?25l
 name                equ       *
                     fcs       /dEd/
-                    fcb       $06
+                    fcb       $07
                     fcc       /Copyright 1987 Doug DeMartinis/
 lsntitle            fcs       /LSN=$/
 sect                fcs       /SECTOR = $/
@@ -171,7 +171,7 @@ BAMmess2            fcs       /BAM: From Cluster:$       to $       /
 BITmess             fcs       /Bits:/
 bell                fcb       $07
 fullmess            fcs       /Sector Stack Full /
-helper              fcc       "   Up/Down Arrows  Read & display Next/Previous sector"
+helper              fcc       "   Up/Down or Ctrl-P/Ctrl-N  Previous/Next sector"
                     fcb       $0A
                     fcc       / <CR> Clean up the screen display/
                     fcb       $0A
@@ -235,6 +235,10 @@ commands            fcb       $80                 FM-11/Term up arrow
                     fdb       prevsec             intuitive screen-up = previous LSN
                     fcb       $81                 FM-11/Term down arrow
                     fdb       nxtsec              intuitive screen-down = next LSN
+                    fcb       $10                 Ctrl-P (not P: push)
+                    fdb       prevsec
+                    fcb       $0E                 Ctrl-N (not N: next find)
+                    fdb       nxtsec
                     fcb       '*
                     fdb       restart             Restart program with new file/disk
                     fcb       '!
@@ -403,7 +407,8 @@ getcmd              lbsr      movecmd             move cursor to
                     os9       I$Write
                     lbcs      error
                     leax      >i.o.buff,u
-                    lbsr      read1               read one char
+                    lbsr      FMKeyRead           read one editor key
+                    bcs       getcmd
                     lda       ,x
                     bita      #$80                FM-11 /Term special key?
                     bne       srchtabl            yes, keep $80-$83 unchanged
@@ -1441,7 +1446,7 @@ CFExit              bsr       CrsrOn
                     ldy       #1
 * end of mod
                     clra
-                    os9       I$Read
+                    lbsr      FMKeyRead
                     bcs       cheksig2
                     rts
 
@@ -2535,6 +2540,7 @@ csf10               lbsr      pstring
 togCS               com       <clustflg
                     lbra      cReturn
 
+                    use       fm11-editkeys.d
                     emod
 eom                 equ       *
 

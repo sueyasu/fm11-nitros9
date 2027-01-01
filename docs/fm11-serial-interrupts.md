@@ -229,3 +229,61 @@ capacity without artificial delays between bytes; an overlong burst
 can legitimately overflow. Real serial devices still require
 matching host/terminal settings; no new physical hardware guarantee
 is made here.
+
+## ANSI editor input (SERIAL-5)
+
+The FM-11 versions of MinTED and dEd already use ANSI screen output and
+native /Term arrow bytes (80h–83h). Their keyboard reads now share
+`defs/fm11-editkeys.d`, an application-side ANSI/VT100 decoder. This
+deliberately does **not** translate /T1 driver input: file transfer,
+binary reads, shell input and every other serial user keep the same
+byte stream. The decoder also accepts the existing native arrow bytes.
+
+| Terminal key | MinTED action |
+| --- | --- |
+| Up/Down/Left/Right | Move cursor (CSI or SS3) |
+| Home/End | Start/end of line |
+| Page Up/Page Down | Page up/down |
+| Delete | Delete to the right |
+| Ctrl-Left/Ctrl-Right | Start/end of line (CSI 1;5D/C) |
+| Shift-Up/Shift-Down | Page up/down (CSI 1;2A/B) |
+| Shift-Left/Shift-Right | Delete left/right (CSI 1;2D/C) |
+| F1 | Help |
+| F2 | Save |
+| F10 | Exit |
+
+F1/F2 also accept Linux console sequences ESC [[ A/B. Most other function
+keys and unsupported CSI sequences are ignored, rather than inserting
+their printable suffixes. Lone or incomplete ESC expires after four
+timed one-tick waits (nominally about 80 ms at 50 Hz); no periodic polling
+occurs during ordinary blocking reads. Very slow or delayed sequences
+may time out. The parser bounds even malformed CSI sequences to 32
+suffix bytes. Backspace must send ASCII BS (08h / Ctrl-H); a bare DEL
+(7Fh) still means delete-right, since many terminals use the same byte
+for Backspace and Delete. Use Ctrl-H if necessary.
+
+For dEd, Up/Down and Ctrl-P/Ctrl-N select previous/next sector in command
+mode. Plain P (push) and N (next search match) remain unchanged. The four
+ANSI arrows also navigate HEX/ASCII edit mode, and Ctrl-T still switches
+the edit mode. F1/F2/F10 are MinTED bindings only.
+
+Use an ANSI-compatible terminal such as picocom on an 80x25 display
+(the driver's SS.ScSiz reports 80x25). SERIAL-4 software flow control
+consumes incoming Ctrl-S/Ctrl-Q by design, so MinTED's F2 save binding
+and translated End key work without turning it off. Ctrl-S remains the
+legacy save key when software TX flow is disabled. F10 exits without
+depending on the Ctrl-E abort signal. No baud or flow-control setting
+is automatically changed by the editor.
+
+Run the actual key reader and dispatch tests for both editors, levels
+and CPUs:
+
+```sh
+scripts/fm11/test-editkeys.sh ../fm11-emulator
+```
+
+The standalone core mock tests native bytes, CSI/SS3 sequences, modifier
+keys, function keys, delayed inputs, incomplete/unsupported escapes,
+read/wait errors, MinTED action dispatch and dEd's sector command table.
+Full-screen rendering, editing/saving files, and actual terminal timing
+still require booted-system tests. Use a disposable image for dEd edits.
